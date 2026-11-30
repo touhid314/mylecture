@@ -469,7 +469,7 @@ export class IdeService {
   }
 
   // ---------- render MP4 ----------
-  async render(id, { fps = 30, height, captions = false } = {}) {
+  async render(id, { fps = 30, height, captions = false, watermark = true, outro = true } = {}) {
     const abort = this._begin("render", id);
     try {
       const lec = hydrateProject(lectures.get(id));
@@ -482,6 +482,8 @@ export class IdeService {
         projectDir: lectures.dir(id),
         fps,
         captionsOn: captions,
+        watermark,
+        outro,
         height,
         signal: abort.signal,
         onProgress: (p) => this.send("ide:progress", { projectId: id, ...p }),

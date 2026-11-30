@@ -1,6 +1,8 @@
 node_modules/
 dist/
 vendor/
+# MathJax for the 3Blue1Brown theme ships with the app
+!electron/lecturegen/resources/vendor/
 out/
 *.log
 .env

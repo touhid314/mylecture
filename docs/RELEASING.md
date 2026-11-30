@@ -84,6 +84,16 @@ npm run release:build
 
 This runs tests, builds Windows packages, and performs the deep packaged-app checks. Keep only one build running per checkout because builds share `dist/`.
 
+## Microsoft Store
+
+The Store build is an MSIX (`.appx`) package of the same app. Partner Center signs it, so it needs no certificate, and developer registration is free for individuals.
+
+1. In Partner Center, reserve the **MyLecture** name, then open **Product management > Product identity** and copy `Package/Identity/Name`, `Package/Identity/Publisher` and `Package/Properties/PublisherDisplayName`.
+2. In GitHub Actions, run **Microsoft Store package > Run workflow** on `main` (or a release tag) and paste those three values. It runs the unit tests, bundles Hermes, builds `MyLecture-<version>-store-x64.appx` and uploads it as an artifact.
+3. Upload the `.appx` in the app's submission under **Packages**, complete the listing, and submit for certification.
+
+Store installs never check our update feed: `electron/updater.js` turns updates off when `process.windowsStore` is set, because the Store delivers updates and Store policy forbids self-updating. Bump `package.json`'s version for every Store submission; the Store rejects a package version it has already seen. Tile and logo images are in `build/appx/`.
+
 ## Windows signing
 
 Current installers are unsigned. A trusted signing service can verify the publisher, but signing alone does not guarantee immediate SmartScreen reputation. See [Microsoft's signing guidance](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).

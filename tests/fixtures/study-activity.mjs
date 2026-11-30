@@ -64,6 +64,17 @@ app.whenReady().then(async () => {
     await check();
     await new Promise((r) => setTimeout(r, 300));
     const right = await read();
-    finish({ wrong, right, order: await f.executeJavaScript(`[...document.querySelectorAll('#r button')].map((b) => b.textContent).join(',')`) });
+    const multipleChoice = await win.webContents.executeJavaScript(`(async () => {
+      const {Board} = await import('mylecture://app/js/study/board.js');
+      const quiz = new Board({ onAnswer: () => {} }); document.body.append(quiz.root);
+      quiz.newPage('Quiz feedback');
+      quiz.draw({type:'ask', data:{id:'right',type:'mcq',q:'Two plus two?',options:['4','5'],answer:0}});
+      quiz.root.querySelector('.wb-option').click();
+      const correct = quiz.root.querySelector('.wb-feedback').textContent;
+      quiz.draw({type:'ask', data:{id:'wrong',type:'mcq',q:'Two plus two?',options:['4','5'],answer:0,explain:'Try again.'}});
+      const cards=quiz.root.querySelectorAll('.wb-card'); cards[1].querySelectorAll('.wb-option')[1].click();
+      return { correct, incorrect: cards[1].querySelector('.wb-feedback').textContent };
+    })()`);
+    finish({ wrong, right, multipleChoice, order: await f.executeJavaScript(`[...document.querySelectorAll('#r button')].map((b) => b.textContent).join(',')`) });
   } catch (error) { finish({ error: String(error.stack || error) }); }
 });

@@ -19,6 +19,8 @@ test("update mode per install type", () => {
   assert.equal(updateMode({ isPackaged: true, platform: "win32", argv: ["--smoke-test"] }), "off");
   assert.equal(updateMode({ isPackaged: true, platform: "win32", argv: ["--dev"] }), "off");
   assert.equal(updateMode({ isPackaged: true, platform: "win32", env: { CI: "true" } }), "off");
+  assert.equal(updateMode({ isPackaged: true, platform: "win32", windowsStore: true }), "off");
+  assert.equal(updateMode({ isPackaged: true, platform: "win32", windowsStore: false }), "auto");
   assert.equal(updateMode({ isPackaged: true, platform: "win32" }), "auto");
   assert.equal(updateMode({ isPackaged: true, platform: "win32", env: { PORTABLE_EXECUTABLE_FILE: "C:\\x.exe" } }), "manual");
   assert.equal(updateMode({ isPackaged: true, platform: "darwin" }), "command");

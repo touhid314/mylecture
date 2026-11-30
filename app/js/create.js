@@ -13,7 +13,7 @@ import { ModelPicker } from "./model-picker.js";
 import { AttachmentPicker, attachmentNames } from "./attachments.js";
 import { omniVoiceInstalled, showOmniVoiceDownloader } from "./omnivoice-download.js";
 import { openAddVoice, removeOwnVoice, isOwnVoice } from "./voice-add.js";
-import { openThemeManager } from "./themes.js";
+import { openThemeManager, themeDemo } from "./themes.js";
 
 const TL = window.MLTimeline;
 const MANAGE_THEMES = "__manage-themes";
@@ -187,12 +187,14 @@ export class CreateView {
     } });
     this.arSelect = h("select", { class: "select sm", "aria-label": "Video aspect", title: "Aspect ratio", onchange: e => { this._fit(); this._saveAgentSettings({ aspect: e.target.value }); } }, [["16:9", "Landscape"], ["9:16", "Portrait"], ["1:1", "Square"]].map(([v, label]) => h("option", { value: v, title: label }, v)));
     const styles = this.state.info?.styles || { themes: [], teachingStyles: [] };
-    this.themeSelect = h("select", { class: "select sm", "aria-label": "Video theme", title: "Visual theme", onchange: e => {
-      if (e.target.value !== MANAGE_THEMES) return void this._saveAgentSettings({ lgTheme: e.target.value });
+    this.themeSelect = h("select", { class: "select sm", "aria-label": "Video theme", title: "Visual theme", hidden: true, onchange: e => {
+      if (e.target.value !== MANAGE_THEMES) { this._syncThemeButton(); return void this._saveAgentSettings({ lgTheme: e.target.value }); }
       const previous = this.state.settings.lgTheme || "auto";
       e.target.value = previous;
       this.manageThemes(previous);
     } });
+    // Shown instead of the select: its menu previews each theme's demo video on hover.
+    this.themeButton = h("button", { class: "select sm theme-picker-button", "aria-label": "Video theme", "aria-haspopup": "menu", title: "Visual theme", onclick: () => this._themeMenu() }, "Theme");
     this._themeOptions(styles.themes);
     this.teachSelect = h("select", { class: "select sm", "aria-label": "Teaching style", title: "Teaching style", onchange: e => this._saveAgentSettings({ lgTeachingStyle: e.target.value }) }, styles.teachingStyles.map((o) => h("option", { value: o.id, title: o.description }, o.name)));
     this._syncSettingsSelects();
@@ -223,7 +225,7 @@ export class CreateView {
     this.voiceButton = h("button", { class: "select sm voice-picker-button", "aria-label": "Choose voice", "aria-haspopup": "menu", onclick: () => this._voiceMenu({ speed: true }) }, "Voice");
     this.videoControls = h("div", { class: "agent-video-controls" },
       h("label", { class: "agent-length-row" }, h("span", {}, "Target length"), this.lenRange, this.lenInput),
-      h("div", { class: "agent-video-selects" }, this.arSelect, this.themeSelect, this.teachSelect, h("div", { class: "voice-control" }, this.voiceButton, this.voiceSelect)));
+      h("div", { class: "agent-video-selects" }, this.arSelect, h("div", { class: "voice-control" }, this.themeButton, this.themeSelect), this.teachSelect, h("div", { class: "voice-control" }, this.voiceButton, this.voiceSelect)));
     this.picker = new ModelPicker({ state: this.state, scope: "create" });
     this.usage = new UsagePanel({ state: this.state, compact: true });
     const right = h(
@@ -255,6 +257,65 @@ export class CreateView {
       ...themes.map((o) => h("option", { value: o.id, title: o.description }, o.name)),
       h("option", { value: MANAGE_THEMES, title: "Edit themes, preview them, or make your own" }, "Edit themes…"));
     this.themeSelect.value = themes.some((t) => t.id === value) ? value : "auto";
+    this._syncThemeButton();
+  }
+
+  _syncThemeButton() {
+    if (!this.themeButton) return;
+    const name = this.themeSelect.selectedOptions[0]?.textContent || "Auto";
+    this.themeButton.textContent = name;
+    this.themeButton.title = `Visual theme: ${name}`;
+  }
+
+  // Theme dropdown. Hovering (or arrowing to) a theme plays its 5-second demo beside the menu.
+  async _themeMenu() {
+    const anchor = this.themeButton;
+    let themes = [];
+    try { themes = await window.ml.themes.list(); } catch {}
+    const byId = new Map(themes.map((t) => [t.id, t]));
+    const menu = popMenu(anchor, []);
+    menu.classList.add("theme-menu");
+    menu.setAttribute("role", "menu");
+    const peek = h("div", { class: "theme-peek", hidden: true, "aria-hidden": "true" });
+    document.body.append(peek);
+    let shown = null;
+    const show = (id, row) => {
+      if (shown !== id) {
+        shown = id;
+        const t = byId.get(id);
+        peek.replaceChildren(
+          t ? themeDemo(t, { autoplay: true }) : h("div", { class: "theme-peek-auto" }, "The agent picks the look for each video."),
+          h("div", { class: "theme-peek-name" }, t?.name || "Auto"),
+          t?.description ? h("div", { class: "theme-peek-desc" }, t.description) : null);
+        peek.hidden = false;
+      }
+      // Beside the menu (left of it when there is room), level with the row.
+      const m = menu.getBoundingClientRect(), r = row.getBoundingClientRect(), p = peek.getBoundingClientRect();
+      const left = m.left - p.width - 8 >= 8 ? m.left - p.width - 8 : Math.min(m.right + 8, innerWidth - p.width - 8);
+      peek.style.left = left + "px";
+      peek.style.top = Math.max(8, Math.min(r.top + r.height / 2 - p.height / 2, innerHeight - p.height - 8)) + "px";
+    };
+    const selected = this.themeSelect.value;
+    for (const opt of this.themeSelect.options) {
+      if (opt.value === MANAGE_THEMES) continue;
+      const row = h("button", { class: "theme-pick" + (opt.value === selected ? " selected" : ""), role: "menuitem",
+        onmouseenter: () => show(opt.value, row), onfocus: () => show(opt.value, row),
+        onclick: () => { menu.remove(); this.themeSelect.value = opt.value; this.themeSelect.dispatchEvent(new Event("change")); } }, opt.textContent);
+      menu.append(row);
+    }
+    menu.append(h("hr"), h("button", { class: "theme-pick", role: "menuitem", onmouseenter: () => { peek.hidden = true; shown = null; },
+      onclick: () => { menu.remove(); this.manageThemes(this.themeSelect.value); } }, icon("edit"), "Edit themes…"));
+    // The peek goes when the menu does (pick, Escape, click away, or another menu).
+    const gone = new MutationObserver(() => { if (!menu.isConnected) { peek.remove(); gone.disconnect(); } });
+    gone.observe(document.body, { childList: true });
+    menu.addEventListener("mouseleave", () => { peek.hidden = true; shown = null; });
+    // popMenu sized the empty menu; place it again for its real content.
+    const b = anchor.getBoundingClientRect(), above = b.top - 14, below = innerHeight - b.bottom - 14, up = above >= below;
+    menu.style.maxHeight = `${Math.max(160, Math.floor(Math.min(520, up ? above : below)))}px`;
+    const rect = menu.getBoundingClientRect();
+    menu.style.top = (up ? Math.max(8, b.top - rect.height - 6) : b.bottom + 6) + "px";
+    menu.style.left = Math.max(8, Math.min(b.left, innerWidth - rect.width - 8)) + "px";
+    return menu;
   }
 
   async manageThemes(selected = this.themeSelect.value) {
@@ -266,13 +327,14 @@ export class CreateView {
           // A deleted theme falls back to Auto in the menu; keep the setting in step.
           if (this.themeSelect.value !== (this.state.settings.lgTheme || "auto")) this._saveAgentSettings({ lgTheme: this.themeSelect.value });
         },
-        onUse: (id) => { this.themeSelect.value = id; this._saveAgentSettings({ lgTheme: id }); },
+        onUse: (id) => { this.themeSelect.value = id; this._syncThemeButton(); this._saveAgentSettings({ lgTheme: id }); },
       });
     } catch (e) { toast(friendly(e), { kind: "bad" }); }
   }
 
   _syncSettingsSelects(s = this.state.settings) {
     if (s.lgTheme) this.themeSelect.value = s.lgTheme;
+    this._syncThemeButton();
     if (s.lgTeachingStyle) this.teachSelect.value = s.lgTeachingStyle;
     if (this.voiceSelect) this._refreshVoiceOptions();
   }
@@ -1026,7 +1088,7 @@ export class CreateView {
     this.renderBar.setAttribute("aria-valuenow", String(pct));
   }
   _renderOpts() {
-    return (this._rdo ||= { fps: 30, height: 1080, captions: false });
+    return (this._rdo ||= { fps: 30, height: 1080, captions: false, watermark: true, outro: true });
   }
   _renderOptions(anchor) {
     const o = this._renderOpts();
@@ -1041,6 +1103,8 @@ export class CreateView {
       ].map(([v, l]) => ({ text: `${l}${o.height === v ? "  ✓" : ""}`, run: () => (o.height = v) })),
       "-",
       { text: `${o.captions ? "✓ " : ""}Embed captions`, run: () => (o.captions = !o.captions) },
+      { text: `${o.watermark ? "✓ " : ""}Made with MyLecture badge`, run: () => (o.watermark = !o.watermark) },
+      { text: `${o.outro ? "✓ " : ""}MyLecture outro`, run: () => (o.outro = !o.outro) },
     ]);
   }
   stopRender() {
@@ -1053,7 +1117,7 @@ export class CreateView {
     const o = this._renderOpts();
     this._renderStopped = false;
     try {
-      const r = await window.ml.ide.render(this.project.lecture.id, { fps: o.fps, height: o.height, captions: o.captions });
+      const r = await window.ml.ide.render(this.project.lecture.id, { fps: o.fps, height: o.height, captions: o.captions, watermark: o.watermark, outro: o.outro });
       this.project.files = r.files;
       this._paintFiles();
       if (this._renderStopped) return;

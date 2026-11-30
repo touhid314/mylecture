@@ -8,6 +8,8 @@
   const fallback = document.getElementById("fallback");
   const caption = document.getElementById("caption");
   const captionSpan = caption.querySelector("span");
+  const brandSticker = document.getElementById("brand-sticker");
+  const brandOutro = document.getElementById("brand-outro");
   const errBadge = document.createElement("div");
   errBadge.id = "err-badge";
   stage.appendChild(errBadge);
@@ -20,6 +22,114 @@
   let mounted = { index: -1, key: "", render: null };
   let lastT = 0;
   let showErrors = true;
+  let brand = { watermark: false, outro: false, outroDuration: 0 };
+  let outroEls = null;
+
+  function ensureBrandMarkup() {
+    const clickPointerSvg = (cls) =>
+      `<svg class="${cls}" viewBox="0 0 28 28" aria-hidden="true">` +
+        `<g class="click-rays" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round">` +
+          `<line x1="6" y1="1.5" x2="6" y2="4.8"/>` +
+          `<line x1="1.5" y1="6" x2="4.8" y2="6"/>` +
+          `<line x1="2.6" y1="2.6" x2="4.9" y2="4.9"/>` +
+        `</g>` +
+        `<path class="ptr" d="M8.5 7.5 L22.5 13.8 L16.2 15.8 L19.8 22.6 L16.9 24.1 L13.3 17.3 L9.3 21.8 Z" stroke-width="1.6" stroke-linejoin="round"/>` +
+      `</svg>`;
+    if (brandSticker && !brandSticker.childElementCount) {
+      brandSticker.innerHTML =
+        `<div class="bs-top">Made with MyLecture</div>` +
+        `<div class="bs-bottom"><span class="bs-url">mylecture.ai</span>${clickPointerSvg("bs-cursor")}</div>`;
+    }
+    if (brandOutro && !brandOutro.childElementCount) {
+      const winSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3.7 10.9 2.5v8.7H2V3.7zm10.1-1.3L22 1v10.2h-9.9V2.4zM2 12.6h8.9v8.8L2 20.1v-7.5zm10.1 0H22V23l-9.9-1.4v-9z"/></svg>`;
+      const macSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 2.2c-.9.1-2 .6-2.6 1.4-.6.7-1.1 1.8-.9 2.8 1 .1 2.1-.5 2.7-1.3.6-.7 1-1.8.8-2.9zM20.3 17.1c-.5 1.1-.7 1.6-1.4 2.5-.9 1.3-2.1 2.9-3.6 2.9-1.3 0-1.7-.9-3.5-.9-1.8 0-2.2.9-3.5.9-1.5 0-2.6-1.4-3.5-2.7-2.4-3.6-2.6-7.8-1.2-10 .9-1.5 2.5-2.4 4-2.4 1.5 0 2.5.9 3.7.9 1.2 0 2-.9 3.7-.9 1.3 0 2.7.7 3.6 2-3.2 1.7-2.7 6.2.7 7.7z"/></svg>`;
+      brandOutro.innerHTML =
+        `<div class="bo-inner">` +
+          `<img class="bo-logo" src="../assets/wordmark.png" alt="MyLecture">` +
+          `<div class="bo-rule"></div>` +
+          `<h1 class="bo-tagline">Make any video from a prompt</h1>` +
+          `<div class="bo-cta-wrap">` +
+            `<span class="bo-ripple"></span>` +
+            `<div class="bo-cta"><span>Download free at</span><span class="bo-cta-url">mylecture.ai</span></div>` +
+            clickPointerSvg("bo-pointer") +
+          `</div>` +
+          `<div class="bo-platforms"><span class="bo-plat">${winSvg}Windows</span><span class="bo-sep"></span><span class="bo-plat">${macSvg}macOS</span><span class="bo-sep"></span><span>100% free</span></div>` +
+        `</div>`;
+      outroEls = {
+        logo: brandOutro.querySelector(".bo-logo"),
+        rule: brandOutro.querySelector(".bo-rule"),
+        tagline: brandOutro.querySelector(".bo-tagline"),
+        ctaWrap: brandOutro.querySelector(".bo-cta-wrap"),
+        cta: brandOutro.querySelector(".bo-cta"),
+        ripple: brandOutro.querySelector(".bo-ripple"),
+        pointer: brandOutro.querySelector(".bo-pointer"),
+        rays: brandOutro.querySelector(".bo-pointer .click-rays"),
+        platforms: brandOutro.querySelector(".bo-platforms"),
+      };
+    }
+  }
+
+  function renderBranding(t) {
+    const inOutro = brand.outro && brand.outroDuration > 0 && t >= tl.total;
+    const ot = inOutro ? Math.max(0, t - tl.total) : 0;
+    if (brandSticker) {
+      if (brand.watermark) {
+        const stickerAlpha = inOutro ? 1 - ease.out(ot / 0.16) : 1;
+        brandSticker.classList.toggle("on", stickerAlpha > 0.005);
+        brandSticker.style.opacity = stickerAlpha.toFixed(4);
+        // The pointer "clicks" the URL once every 6 seconds.
+        const cur = brandSticker.querySelector(".bs-cursor");
+        if (cur) {
+          const cp = clamp(((t % 6) - 1.2) / 0.28);
+          const press = Math.sin(Math.PI * cp);
+          cur.style.transform = `scale(${(1 - 0.16 * press).toFixed(4)})`;
+          const rays = cur.querySelector(".click-rays");
+          if (rays) rays.style.opacity = press.toFixed(4);
+        }
+      } else {
+        brandSticker.classList.remove("on");
+      }
+    }
+    if (brandOutro) {
+      if (!inOutro) {
+        brandOutro.classList.remove("on");
+        brandOutro.style.opacity = "0";
+      } else {
+        ensureBrandMarkup();
+        brandOutro.classList.add("on");
+        brandOutro.style.opacity = ease.out(ot / 0.22).toFixed(4);
+        if (outroEls) {
+          const anim = (el, t0, dur, y = 20, scaleFrom = 1) => {
+            const p = ease.out((ot - t0) / dur);
+            el.style.opacity = p.toFixed(4);
+            const s = lerp(scaleFrom, 1, p);
+            el.style.transform = `translateY(${((1 - p) * y).toFixed(2)}px)` + (s !== 1 ? ` scale(${s.toFixed(4)})` : "");
+          };
+          // Logo writes on left to right, settling from a slight zoom.
+          const lp = ease.inOut((ot - 0.12) / 0.7);
+          const ls = lerp(1.06, 1, ease.out((ot - 0.12) / 0.9));
+          outroEls.logo.style.opacity = clamp((ot - 0.12) / 0.12).toFixed(4);
+          outroEls.logo.style.clipPath = `inset(-4% ${((1 - lp) * 100).toFixed(2)}% -4% 0)`;
+          outroEls.logo.style.transform = `scale(${ls.toFixed(4)})`;
+          outroEls.rule.style.transform = `scaleX(${ease.out((ot - 0.6) / 0.4).toFixed(4)})`;
+          anim(outroEls.tagline, 0.72, 0.36, 22);
+          anim(outroEls.ctaWrap, 0.92, 0.36, 18, 0.95);
+          anim(outroEls.platforms, 1.1, 0.34, 14);
+          // Pointer glides in and clicks the CTA at ~1.9s; a flat ring ripples out.
+          const ptrIn = ease.out((ot - 1.3) / 0.45);
+          const press = Math.sin(Math.PI * clamp((ot - 1.88) / 0.24));
+          outroEls.pointer.style.opacity = ptrIn.toFixed(4);
+          outroEls.pointer.style.transform = `translate(${lerp(60, 0, ptrIn).toFixed(1)}px, ${lerp(46, 0, ptrIn).toFixed(1)}px) scale(${(1 - 0.14 * press).toFixed(4)})`;
+          outroEls.cta.style.transform = `scale(${(1 - 0.03 * press).toFixed(4)})`;
+          if (outroEls.rays) outroEls.rays.style.opacity = (ot >= 1.88 ? Math.max(press, 1 - clamp((ot - 2.1) / 0.5)) : 0).toFixed(4);
+          const rp = clamp((ot - 1.95) / 0.6);
+          outroEls.ripple.style.opacity = (rp > 0 && rp < 1 ? 0.9 * (1 - rp) : 0).toFixed(4);
+          outroEls.ripple.style.transform = `scale(${lerp(1, 1.08, ease.out(rp)).toFixed(4)}, ${lerp(1, 1.3, ease.out(rp)).toFixed(4)})`;
+        }
+      }
+    }
+    return { inOutro, opaqueOutro: inOutro && ot >= 0.26 };
+  }
 
   // ---------- helpers exposed to scene code ----------
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -404,9 +514,16 @@
     if (!tl.scenes.length) {
       unmountAll();
       captionSpan.textContent = "";
+      renderBranding(t);
       return;
     }
-    const loc = TL.locate(tl, t);
+    const br = renderBranding(t);
+    if (br.opaqueOutro) {
+      captionSpan.textContent = "";
+      return;
+    }
+    const sceneT = br.inOutro ? Math.max(0, tl.total - 0.001) : t;
+    const loc = TL.locate(tl, sceneT);
     const sc = scenes[loc.scene];
     const st = tl.scenes[loc.scene];
     if (sc && sc.kind === "html") {
@@ -415,7 +532,7 @@
       const rendered = renderHtml(loc, sc, st);
       root.style.opacity = "1";
       const beat = sc.beats[loc.beat];
-      captionSpan.textContent = beat ? beat.text || "" : "";
+      captionSpan.textContent = br.inOutro ? "" : beat ? beat.text || "" : "";
       return rendered;
     }
     if (mounted.index !== loc.scene || mounted.key !== sceneKey(sc)) mount(loc.scene);
@@ -454,7 +571,7 @@
     fallback.style.opacity = String(o);
     const beat = sc.beats[loc.beat];
     const inBeat = beat && loc.bt <= (beats[loc.beat].dur + 0.25);
-    captionSpan.textContent = inBeat ? beat.text : "";
+    captionSpan.textContent = br.inOutro ? "" : inBeat ? beat.text : "";
   }
 
   // ---------- configuration ----------
@@ -520,14 +637,20 @@
   // Exporter API (used in an offscreen window without postMessage).
   window.__ML = {
     load(lecture, opts = {}) {
+      brand = {
+        watermark: !!opts.watermark,
+        outro: !!opts.outro,
+        outroDuration: opts.outro ? Number(opts.outroDuration || 3) : 0,
+      };
+      if (brand.watermark || brand.outro) ensureBrandMarkup();
       configure({ aspect: lecture.aspect, theme: lecture.theme || "dark", captions: !!opts.captions, showErrors: false });
       setScenes(lecture.scenes);
-      return tl.total;
+      return tl.total + brand.outroDuration;
     },
     async seek(t) {
       if (document.fonts && document.fonts.status !== "loaded") await document.fonts.ready;
       renderAt(t);
-      if (htmlFrame && htmlFrame.ready && mounted.html) {
+      if (htmlFrame && htmlFrame.ready && mounted.html && !(brand.outro && brand.outroDuration > 0 && t >= tl.total + 0.26)) {
         await htmlFrame.ready;
         if (htmlFrame.error) throw new Error(htmlFrame.error);
         await renderAt(t);
@@ -535,16 +658,24 @@
       }
       return true;
     },
-    total: () => tl.total,
-    // Make sure the theme's web fonts are loaded before frames are captured.
+    total: () => tl.total + brand.outroDuration,
+    // Make sure the theme's web fonts and branding images are loaded before frames are captured.
     async fonts() {
-      if (!document.fonts) return true;
-      const cs = getComputedStyle(stage);
-      const fams = ["--sans", "--serif", "--mono"].map((v) => cs.getPropertyValue(v).split(",")[0].trim()).filter(Boolean);
       const loads = [];
-      for (const f of fams) for (const w of ["400", "700"]) loads.push(document.fonts.load(`${w} 40px ${f}`).catch(() => {}));
+      if (document.fonts) {
+        const cs = getComputedStyle(stage);
+        const fams = ["--sans", "--serif", "--mono"].map((v) => cs.getPropertyValue(v).split(",")[0].trim()).filter(Boolean);
+        fams.push('"Lato"');
+        for (const f of new Set(fams)) for (const w of ["400", "700"]) loads.push(document.fonts.load(`${w} 40px ${f}`).catch(() => {}));
+      }
+      for (const img of stage.querySelectorAll("#brand-sticker img, #brand-outro img")) {
+        if (!img.complete) {
+          loads.push(new Promise((r) => { img.addEventListener("load", r, { once: true }); img.addEventListener("error", r, { once: true }); }));
+        }
+        if (img.decode) loads.push(img.decode().catch(() => {}));
+      }
       await Promise.all(loads);
-      await document.fonts.ready;
+      if (document.fonts) await document.fonts.ready;
       return true;
     },
   };

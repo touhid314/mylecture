@@ -13,6 +13,11 @@ import { fileURLToPath } from "node:url";
 
 // Same folder as run.js's RESOURCES (not imported, to avoid a module cycle).
 const BUILTIN_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "resources", "themes");
+// Vendored files themes can point the agent at. They are unpacked from the asar
+// archive in packaged builds so external agent CLIs can read them from disk.
+const VENDOR_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "resources", "vendor");
+export const MATHJAX_TEX_SVG = path.join(VENDOR_DIR, "mathjax", "tex-svg.js").replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
+const expandTokens = (text) => text.replaceAll("{{MATHJAX_TEX_SVG}}", MATHJAX_TEX_SVG);
 // Kept for existing projects, but not offered for new videos.
 const HIDDEN = new Set(["fonts-colors", "none", "sat-tutor"]);
 const NAMES = {
@@ -22,7 +27,7 @@ const NAMES = {
 // What each built-in theme looks like, read from its instructions.
 const BUILTIN_LOOKS = {
   default: { background: "#121212", text: "#f4f4f5", muted: "#a1a1aa", accents: ["#38bdf8", "#facc15", "#f472b6"], font: "Lato" },
-  "3b1b": { background: "#0e0e10", text: "#ffffff", muted: "#b3b3b3", accents: ["#58c4dd", "#ffff00", "#83c167"], font: "Helvetica Neue" },
+  "3b1b": { background: "#000000", text: "#ffffff", muted: "#bbbbbb", accents: ["#58c4dd", "#ffff00", "#83c167"], font: "CMU Serif" },
   light: { background: "#ffffff", text: "#121212", muted: "#525252", accents: ["#0369a1", "#b45309", "#be185d"], font: "Lato" },
   reel: { background: "#1f2023", text: "#ffffff", muted: "#a1a1aa", accents: ["#22d3ee", "#facc15", "#fb7185"], font: "Roboto" },
   "hand-drawn": { background: "#fafafa", text: "#1a1a1a", muted: "#555555", accents: ["#2563eb", "#dc2626", "#16a34a"], font: "Architects Daughter" },
@@ -34,7 +39,7 @@ const BUILTIN_LOOKS = {
 };
 const DESCRIPTIONS = {
   default: "Dark charcoal background, clean Lato text.",
-  "3b1b": "Dark, calm and precise, with blue and yellow math highlights.",
+  "3b1b": "Manim-style math explainer: black canvas, TeX that writes itself on, one colour per concept.",
   light: "Plain white background with dark text and blue accents.",
   reel: "Bold, animation-heavy portrait style for Reels and Shorts.",
   "hand-drawn": "Everything looks written by hand on white paper.",
@@ -166,7 +171,7 @@ export function deleteTheme(id) {
 export function themeInstructions(id) {
   const t = getTheme(id);
   if (!t) return null;
-  if (t.builtin && !t.edited) return fs.readFileSync(path.join(BUILTIN_DIR, `${t.id}.md`), "utf8").trim();
+  if (t.builtin && !t.edited) return expandTokens(fs.readFileSync(path.join(BUILTIN_DIR, `${t.id}.md`), "utf8").trim());
   const { background, text, muted, accents, font } = t.look;
-  return `${t.instructions}\n\n## Colors and font\n- Background: ${background}\n- Main text: ${text}\n- Secondary text: ${muted}\n- Accent colors: ${accents.join(", ")}\n- Font family: '${font}'`;
+  return expandTokens(`${t.instructions}\n\n## Colors and font\n- Background: ${background}\n- Main text: ${text}\n- Secondary text: ${muted}\n- Accent colors: ${accents.join(", ")}\n- Font family: '${font}'`);
 }

@@ -1133,7 +1133,7 @@ export class Board {
       card.classList.add("answered", result.correct === true ? "right" : result.correct === false ? "wrong" : "open");
       fb.replaceChildren(
         h("b", {}, result.correct === true ? "Correct" : result.correct === false ? "Not quite" : "Sent to your tutor"),
-        result.correct === false && d.explain && !result.retry ? rich(d.explain, "", true) : null,
+        ...(result.correct === false && d.explain && !result.retry ? [rich(d.explain, "", true)] : []),
       );
       if (!replay) this.onAnswer({ id, kind: "ask", q: d.q, type, ...result });
     };

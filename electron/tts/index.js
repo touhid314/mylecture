@@ -122,7 +122,9 @@ export class TTSService extends EventEmitter {
   }
 
   keyFor(text, engine, voice, speed) {
-    return crypto.createHash("sha1").update(`${engine}|${voice}|${speed}|${text}`).digest("hex").slice(0, 20);
+    // Bump the omnivoice tag when the worker's output changes so stale clips are not reused.
+    const tag = engine === "omnivoice" ? "omnivoice-v2" : engine;
+    return crypto.createHash("sha1").update(`${tag}|${voice}|${speed}|${text}`).digest("hex").slice(0, 20);
   }
 
   fileFor(key) {

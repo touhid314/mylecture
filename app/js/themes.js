@@ -55,6 +55,34 @@ export function themePreview(look = BLANK_LOOK, { compact = false } = {}) {
   return el;
 }
 
+// Built-in themes ship a 5-second silent demo video made with the theme itself
+// (app/assets/theme-previews/<id>.mp4). Edited and user themes fall back to the sample slide.
+const DEMO_VIDEOS = new Set(["default", "light", "3b1b", "reel", "hand-drawn", "thin-line", "stickman-compare"]);
+export const themeVideoSrc = (t) => (t && t.builtin && !t.edited && DEMO_VIDEOS.has(t.id) ? `assets/theme-previews/${t.id}.mp4` : null);
+// Poster frame for paused demos: the finished picture, shortly before the loop fades out.
+const POSTER_TIME = 4.2;
+
+// A theme's demo: its video when it has one, else the sample slide in its look.
+// autoplay: loop from the start. Otherwise it rests on the poster frame;
+// call el.play() / el.stop() (for example on hover).
+export function themeDemo(theme, { compact = false, autoplay = false } = {}) {
+  const src = themeVideoSrc(theme);
+  if (!src) {
+    const el = themePreview(theme?.look, { compact });
+    el.play = el.stop = () => {};
+    return el;
+  }
+  const video = h("video", { src, muted: "", loop: "", playsinline: "", preload: "auto", disablepictureinpicture: "", "aria-hidden": "true" });
+  video.muted = true;
+  const el = h("div", { class: "tp tp-video" + (compact ? " compact" : ""), style: { background: theme.look?.background || "#000" } }, video);
+  const rest = () => { try { video.currentTime = POSTER_TIME; } catch {} };
+  el.play = () => { el.classList.add("playing"); try { video.currentTime = 0; } catch {} video.play().catch(() => {}); };
+  el.stop = () => { el.classList.remove("playing"); video.pause(); rest(); };
+  if (autoplay) { video.autoplay = true; el.classList.add("playing"); video.addEventListener("loadeddata", () => video.play().catch(() => {}), { once: true }); }
+  else video.addEventListener("loadedmetadata", rest, { once: true });
+  return el;
+}
+
 const clone = (t) => JSON.parse(JSON.stringify(t));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -67,6 +95,7 @@ export async function openThemeManager({ selected, onChange, onUse } = {}) {
 
   const list = h("div", { class: "tm-list", role: "listbox", "aria-label": "Themes" });
   const bigPreview = h("div", { class: "tm-preview" });
+  const note = h("p", { class: "tm-note muted small" });
   const nameIn = h("input", { class: "input", maxlength: "60", "aria-label": "Theme name", placeholder: "Theme name" });
   const descIn = h("input", { class: "input", maxlength: "160", "aria-label": "Short description", placeholder: "One line about the look (optional)" });
   const fontIn = h("input", { class: "input", list: "tm-fonts", maxlength: "60", "aria-label": "Font", placeholder: "Font family" });
@@ -88,7 +117,17 @@ export async function openThemeManager({ selected, onChange, onUse } = {}) {
   const fields = (t) => ({ id: t.id, name: t.name, description: t.description, look: t.look, instructions: t.instructions });
   const dirty = () => current && !same(fields(read()), fields(draft));
 
-  function paintPreview() { bigPreview.replaceChildren(themePreview(look())); }
+  // The theme's own demo video until its colors or font are changed; then the sample slide in the new look.
+  function paintPreview() {
+    const lookChanged = current && !same(look(), draft.look);
+    const video = current && !current.isNew && !lookChanged && themeVideoSrc(current);
+    const kind = video ? `video:${current.id}` : "slide";
+    if (kind === "slide") bigPreview.replaceChildren(themePreview(look()));
+    else if (bigPreview.dataset.kind !== kind) bigPreview.replaceChildren(themeDemo(current, { autoplay: true }));
+    bigPreview.dataset.kind = kind;
+    note.textContent = video ? "A 5-second demo made with this theme."
+      : "Preview of the colors and font. Fonts that aren’t installed on this computer show as a similar font here; videos load them from the web.";
+  }
   function paintButtons() {
     const d = dirty();
     saveBtn.disabled = !d && !current?.isNew;
@@ -101,8 +140,10 @@ export async function openThemeManager({ selected, onChange, onUse } = {}) {
   function paintList() {
     list.replaceChildren(...themes.map((t) => {
       const active = current && t.id === current.id;
-      return h("button", { class: "tm-item" + (active ? " active" : ""), role: "option", "aria-selected": String(!!active), title: t.description || t.name, onclick: () => select(t.id) },
-        themePreview(t.look, { compact: true }),
+      const demo = themeDemo(t, { compact: true });
+      return h("button", { class: "tm-item" + (active ? " active" : ""), role: "option", "aria-selected": String(!!active), title: t.description || t.name, onclick: () => select(t.id),
+        onmouseenter: () => demo.play(), onmouseleave: () => demo.stop(), onfocus: () => demo.play(), onblur: () => demo.stop() },
+        demo,
         h("span", { class: "tm-item-name" }, t.name),
         h("span", { class: "tm-item-kind" }, t.builtin ? (t.edited ? "Edited" : "Built-in") : "Yours"));
     }), h("button", { class: "tm-item tm-new", onclick: () => create() }, h("span", { class: "tm-new-plus" }, icon("plus")), h("span", { class: "tm-item-name" }, "New theme")));
@@ -171,7 +212,7 @@ export async function openThemeManager({ selected, onChange, onUse } = {}) {
   const editor = h("div", { class: "tm-editor" },
     h("div", { class: "tm-editor-head" }, nameIn, badge),
     bigPreview,
-    h("p", { class: "tm-note muted small" }, "Preview of the colors and font. Fonts that aren’t installed on this computer show as a similar font here; videos load them from the web."),
+    note,
     h("div", { class: "tm-field" }, h("span", { class: "tm-label" }, "Colors"), colorGrid),
     h("label", { class: "tm-field" }, h("span", { class: "tm-label" }, "Font"), fontIn, fontList),
     h("label", { class: "tm-field" }, h("span", { class: "tm-label" }, "Description"), descIn),

@@ -258,7 +258,7 @@ export async function resolveBeats({ lg, browser, workspaceDir, file, sourceFile
     } else {
       const source = String(item.ttsText ?? item.text ?? "");
       const spoken = o?.ttsText != null ? source : lg.normalizeTtsText(source);
-      const r = await tts.synth(spoken, { engine: voiceEngine, voice, speed });
+      const r = await tts.synth(spoken, { engine: voiceEngine, voice, ...(voiceEngine === "system" ? { systemVoice: voice } : {}), speed });
       if (typeof r?.key !== "string" || !r.key.trim() || !Number.isFinite(r.dur) || r.dur <= 0) {
         throw new Error(`${file}: Narration for ${item.id} did not produce playable audio. Try generating the scene again.`);
       }

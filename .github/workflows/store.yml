@@ -1,0 +1,76 @@
+# Builds the Microsoft Store (MSIX) package for upload in Partner Center.
+#
+# The three identity values come from Partner Center > your app > Product
+# management > Product identity, after reserving the "MyLecture" name. They are
+# public (they appear in the Store listing), so they are workflow inputs rather
+# than secrets. The package is unsigned on purpose: Partner Center signs MSIX
+# packages itself and rejects packages that carry a signature it did not apply.
+#
+# Store installs never self-update (electron/updater.js turns updates off when
+# process.windowsStore is set); the Store delivers new versions.
+name: Microsoft Store package
+
+on:
+  workflow_dispatch:
+    inputs:
+      identity_name:
+        description: "Package/Identity/Name (e.g. 12345Publisher.MyLecture)"
+        required: true
+      publisher:
+        description: "Package/Identity/Publisher (e.g. CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX)"
+        required: true
+      publisher_display_name:
+        description: "Package/Properties/PublisherDisplayName"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    name: Windows x64 MSIX
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Cache Electron downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-store-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Bundle Hermes Agent's source
+        run: node scripts/fetch-hermes.mjs
+
+      - name: Package MSIX
+        env:
+          IDENTITY_NAME: ${{ inputs.identity_name }}
+          PUBLISHER: ${{ inputs.publisher }}
+          PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name }}
+        run: |
+          npx electron-builder --win appx --x64 --publish never \
+            -c.appx.identityName="$IDENTITY_NAME" \
+            -c.appx.publisher="$PUBLISHER" \
+            -c.appx.publisherDisplayName="$PUBLISHER_DISPLAY_NAME"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyLecture-store-msix
+          path: dist/*.appx
+          if-no-files-found: error

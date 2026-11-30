@@ -6,6 +6,10 @@ from pathlib import Path
 import re
 import sys
 
+import numpy as np
+
+SENTENCE_GAP = 0.3  # seconds of silence between sentences
+
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
 
@@ -44,13 +48,18 @@ for line in sys.stdin:
         ref_text = (folder / "transcript.txt").read_text(encoding="utf-8").strip()
         text = job["text"]
         language = "Bengali" if re.search(r"[\u0980-\u09ff]", text) else "English"
-        if language == "English":
-            text = re.sub(r"\s*([.,?!])", r" \1", text)
-            ref_text = re.sub(r"\s*([.,?!])", r" \1", ref_text)
+        # OmniVoice sizes each clip from a character count in which a full stop
+        # weighs half a letter, so multi-sentence text runs together with no
+        # stops. Voice each sentence on its own (one batch) and join with a pause.
+        sentences = [s for s in re.split(r"(?<=[.?!\u0964])\s+", text.strip()) if s]
         with contextlib.redirect_stdout(sys.stderr):
-            samples = model.generate(text=text, language=language, speed=job["speed"],
-                                     postprocess_output=False, ref_audio=str(audio), ref_text=ref_text)
-            sf.write(job["file"], samples[0], 24000, subtype="PCM_16")
+            samples = model.generate(text=sentences, language=language, speed=job["speed"],
+                                     ref_audio=str(audio), ref_text=ref_text)
+            gap = np.zeros(int(24000 * SENTENCE_GAP / job["speed"]), dtype=np.float32)
+            parts = []
+            for clip in samples:
+                parts += [np.asarray(clip, dtype=np.float32).reshape(-1), gap]
+            sf.write(job["file"], np.concatenate(parts[:-1]), 24000, subtype="PCM_16")
         emit({"type": "done", "id": job["id"]})
     except Exception as exc:
         emit({"type": "error", "id": job.get("id"), "message": str(exc)})

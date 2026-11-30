@@ -19,6 +19,8 @@
     "predist:mac": "node scripts/fetch-hermes.mjs",
     "dist:mac": "electron-builder --mac --publish never",
     "smoke": "node scripts/smoke-packaged.mjs",
+    "mcp": "node scripts/mcp.mjs",
+    "smoke:mcp": "node scripts/mcp-smoke.mjs",
     "release:publish": "node scripts/publish-update.mjs",
     "server:configure": "node scripts/configure-server.mjs",
     "release:build": "npm test && npm run dist:win && node scripts/smoke-packaged.mjs --deep",
@@ -72,7 +74,8 @@
       "!node_modules/**/*.d.ts"
     ],
     "asarUnpack": [
-      "node_modules/ffmpeg-static/**/*"
+      "node_modules/ffmpeg-static/**/*",
+      "electron/lecturegen/resources/vendor/**/*"
     ],
     "extraResources": [
       {
@@ -120,6 +123,18 @@
       "installerSidebar": "build/installerSidebar.bmp",
       "uninstallerSidebar": "build/uninstallerSidebar.bmp",
       "installerHeader": "build/installerHeader.bmp"
+    },
+    "appx": {
+      "artifactName": "MyLecture-${version}-store-${arch}.${ext}",
+      "applicationId": "MyLecture",
+      "displayName": "MyLecture",
+      "backgroundColor": "#111010",
+      "showNameOnTiles": true,
+      "languages": [
+        "en-US"
+      ],
+      "minVersion": "10.0.17763.0",
+      "maxVersionTested": "10.0.26100.0"
     },
     "mac": {
       "target": [

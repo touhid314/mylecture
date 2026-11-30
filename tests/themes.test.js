@@ -79,3 +79,15 @@ test("looks keep only valid colors and a plain font name", () => {
   assert.match(look.accents[1], /^#[0-9a-f]{6}$/);
   assert.equal(look.font, "Comicscript Neue");
 });
+
+test("the 3Blue1Brown theme points the agent at the bundled offline MathJax", t => {
+  userDir(t);
+  const prompt = resolveStyleResource("3b1b", "themes");
+  assert.ok(!prompt.includes("{{"), "tokens are expanded");
+  const m = prompt.match(/Copy `([^`]+tex-svg\.js)`/);
+  assert.ok(m, "names the bundled tex-svg.js");
+  assert.ok(fs.existsSync(m[1]), m[1]);
+  assert.ok(fs.statSync(m[1]).size > 1_500_000, "the full MathJax SVG bundle");
+  assert.match(prompt, /never use them/);
+  assert.match(prompt, /function hl\(/);
+});

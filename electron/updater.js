@@ -39,8 +39,11 @@ export function manifestVersion(yml) {
 }
 
 // Where an update comes from on this install.
-export function updateMode({ isPackaged, platform, env = {}, argv = [] }) {
+// Microsoft Store (MSIX) installs are updated by the Store itself, and Store
+// policy forbids self-updating, so they never check our feed.
+export function updateMode({ isPackaged, platform, env = {}, argv = [], windowsStore = false }) {
   if (!isPackaged || argv.includes("--dev") || argv.includes("--smoke-test") || env.CI) return "off";
+  if (platform === "win32" && windowsStore) return "off";
   if (platform === "win32") return env.PORTABLE_EXECUTABLE_FILE ? "manual" : "auto";
   if (platform === "darwin") return "command";
   return "manual";
@@ -55,10 +58,10 @@ export function manualDownloadName({ version, platform, arch }) {
 export function createUpdater({
   app, shell, send, log = () => {}, isBusy = () => false, feedUrl = "",
   env = process.env, argv = process.argv, platform = process.platform, arch = process.arch,
-  fetchImpl = globalThis.fetch, loadAutoUpdater,
+  fetchImpl = globalThis.fetch, loadAutoUpdater, windowsStore = !!process.windowsStore,
 }) {
   const feed = String(feedUrl || "").replace(/\/+$/, "");
-  const mode = feed ? updateMode({ isPackaged: app.isPackaged, platform, env, argv }) : "off";
+  const mode = feed ? updateMode({ isPackaged: app.isPackaged, platform, env, argv, windowsStore }) : "off";
   const current = app.getVersion();
   let state = { status: "idle", mode, current };
   let auto = null, checking = false;

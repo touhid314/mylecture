@@ -15,6 +15,7 @@ const TL = globalThis.MLTimeline;
 const require = createRequire(import.meta.url);
 const SR = 24000;
 const SIZES = { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080] };
+export const OUTRO_DURATION = 3;
 
 export function ffmpegPath() {
   let p = require("ffmpeg-static");
@@ -40,9 +41,10 @@ function uniquePath(dir, base, ext) {
 }
 
 // Mix every beat's wav onto one 24 kHz mono track positioned by the timeline.
-export function buildAudioTrack(lec, ttsFile) {
+export function buildAudioTrack(lec, ttsFile, { extraDuration = 0 } = {}) {
   const tl = TL.build(lec.scenes);
-  const total = Math.ceil((tl.total + 0.2) * SR);
+  const duration = tl.total + Math.max(0, Number(extraDuration) || 0);
+  const total = Math.ceil((duration + 0.2) * SR);
   const mix = new Int16Array(total);
   lec.scenes.forEach((sc, si) => {
     sc.beats.forEach((b, bi) => {
@@ -65,7 +67,7 @@ export function buildAudioTrack(lec, ttsFile) {
       }
     });
   });
-  return { wav: pcmToWav(mix, SR), duration: tl.total };
+  return { wav: pcmToWav(mix, SR), duration, contentDuration: tl.total };
 }
 
 function fmtTime(t, sep) {
@@ -91,14 +93,15 @@ export function captions(lec, kind = "srt") {
 }
 
 // ---------- MP4 ----------
-export async function exportMp4(lec, { ttsFile, outDir, projectDir, fps = 30, captionsOn = false, height, onProgress, signal }) {
+export async function exportMp4(lec, { ttsFile, outDir, projectDir, fps = 30, captionsOn = false, watermark = true, outro = true, height, onProgress, signal }) {
   const [W, H] = SIZES[lec.aspect] || SIZES["16:9"];
   // Optional downscale for faster export (e.g. 720p).
   const scale = height && height < Math.min(W, H) ? height / Math.min(W, H) : 1;
   const OW = Math.round((W * scale) / 2) * 2,
     OH = Math.round((H * scale) / 2) * 2;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mylecture-export-"));
-  const { wav, duration } = buildAudioTrack(lec, ttsFile);
+  const outroDuration = outro ? OUTRO_DURATION : 0;
+  const { wav, duration } = buildAudioTrack(lec, ttsFile, { extraDuration: outroDuration });
   const audioFile = path.join(tmp, "audio.wav");
   fs.writeFileSync(audioFile, wav);
   const music = readMusic(projectDir);
@@ -122,9 +125,15 @@ export async function exportMp4(lec, { ttsFile, outDir, projectDir, fps = 30, ca
   let ff, ffDone;
   try {
     await win.loadURL("mylecture://app/stage/stage.html?export=1");
+    win.webContents.enableDeviceEmulation({
+      screenPosition: "desktop", screenSize: { width: W, height: H },
+      viewSize: { width: W, height: H }, deviceScaleFactor: 1, scale: 1,
+    });
     const viewport = await win.webContents.executeJavaScript("({ width: innerWidth, height: innerHeight })");
     if (viewport.width !== W || viewport.height !== H) throw new Error(`Render viewport is ${viewport.width}×${viewport.height}; expected ${W}×${H}.`);
-    await win.webContents.executeJavaScript(`window.__ML.load(${JSON.stringify({ aspect: lec.aspect, theme: lec.theme, scenes: lec.scenes })}, {captions: ${!!captionsOn}}); window.__ML.fonts && window.__ML.fonts()`);
+    await win.webContents.executeJavaScript(
+      `window.__ML.load(${JSON.stringify({ aspect: lec.aspect, theme: lec.theme, scenes: lec.scenes })}, ${JSON.stringify({ captions: !!captionsOn, watermark: !!watermark, outro: !!outro, outroDuration })}); window.__ML.fonts && window.__ML.fonts()`,
+    );
     const frames = Math.ceil(duration * fps);
     ff = spawn(
       ffmpegPath(),
@@ -221,7 +230,7 @@ export async function exportStandaloneHtml(lec, { ttsFile, outDir, appDir, proje
 #bar a{color:#58c4dd;text-decoration:none;font-size:12px}
 </style></head><body>
 <div id="viewport"><div id="stage" class="theme-dark"><div id="scene-root"></div><div id="fallback"></div><div id="caption"><span></span></div></div></div>
-<div id="bar"><button id="pp">▶ Play</button><span id="tm">0:00</span><input id="sk" type="range" min="0" max="1000" value="0"><button id="cc">CC</button><a href="https://github.com/" target="_blank">Made with MyLecture</a></div>
+<div id="bar"><button id="pp">▶ Play</button><span id="tm">0:00</span><input id="sk" type="range" min="0" max="1000" value="0"><button id="cc">CC</button><a href="https://mylecture.ai" target="_blank">Made with MyLecture · mylecture.ai</a></div>
 <audio id="au" src="${audio}" preload="auto"></audio>
 <script>${read("shared/timeline.js").replace(/<\/script/gi, "<\\/script")}</script>
 <script>${read("stage/runtime.js").replace(/<\/script/gi, "<\\/script")}</script>

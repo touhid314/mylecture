@@ -32,12 +32,21 @@ import { configureLogger, log, getLogInfo, readLogTail, onLogEntry, registerLogS
 import { Readable } from "node:stream";
 import { mediaRange, contentType } from "./media-range.js";
 import { exportProject, importProject } from "./project-archive.js";
+import { protectStdout } from "./mcp/stdio-guard.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, "..");
 const APP_DIR = path.join(ROOT, "app");
 const NM = path.join(ROOT, "node_modules");
 const DEV = process.argv.includes("--dev");
+// --mcp: run headless as a Model Context Protocol server on stdio, so outside
+// agents can make videos with MyLecture (see docs/MCP.md). No window, update
+// check or launch ping; stdout is reserved for the protocol.
+const MCP_MODE = process.argv.includes("--mcp");
+if (MCP_MODE) {
+  protectStdout();
+  app.commandLine.appendSwitch("force-device-scale-factor", "1");
+}
 // MyLecture's server (launch counts + updates): ../mylecture-app-admin/server.
 let serverUrl = "";
 try {
@@ -546,7 +555,7 @@ function registerIpc() {
   });
 
   // export
-  h("export:start", async ({ lectureId, kind, fps, captions: cap, height }) => {
+  h("export:start", async ({ lectureId, kind, fps, captions: cap, watermark = true, outro = true, height }) => {
     const jobId = newId("exp-");
     const ac = new AbortController();
     exportJobs.set(jobId, ac);
@@ -561,7 +570,7 @@ function registerIpc() {
         const outDir = paths.exports;
         let out;
         const projectDir = lectures.dir(lec.id);
-        if (kind === "mp4") out = await exportMp4(lec, { ttsFile, outDir, projectDir, fps: fps || 30, captionsOn: !!cap, height, onProgress: progress, signal: ac.signal });
+        if (kind === "mp4") out = await exportMp4(lec, { ttsFile, outDir, projectDir, fps: fps || 30, captionsOn: !!cap, watermark, outro, height, onProgress: progress, signal: ac.signal });
         else if (kind === "html") out = await exportStandaloneHtml(lec, { ttsFile, outDir, appDir: APP_DIR, projectDir });
         else if (kind === "contract") out = exportContractBundle(lec, { ttsFile, outDir, appDir: APP_DIR });
         else if (kind === "srt" || kind === "vtt") {
@@ -665,6 +674,7 @@ app.whenReady().then(() => {
   // Renamed or removed OmniVoice voices: move saved settings to the new id.
   { const v = getSettings().omnivoiceVoice; if (VOICE_ALIASES[v]) saveSettings({ omnivoiceVoice: VOICE_ALIASES[v] }); }
   registerIpc();
+  if (MCP_MODE) return runMcpMode();
   if (SETUP_MODE) return runSetupMode();
   createWindow();
   updater = createUpdater({
@@ -690,11 +700,35 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => {
+  // MCP mode opens and closes offscreen windows; it quits when stdin closes.
+  if (MCP_MODE) return;
   tts?.stop();
   stt?.stop();
   app.quit();
 });
 app.on("before-quit", () => log("info", "app.quit"));
+
+async function runMcpMode() {
+  app.dock?.hide?.();
+  const { startMcpServer } = await import("./mcp/host.js");
+  let exitCode = 0;
+  try {
+    await startMcpServer({
+      version: app.getVersion(),
+      lectures, newId, tts, paths, log,
+      hydrate: hydrateProject,
+      exporters: { mp4: exportMp4, captions, safeName },
+      appDir: APP_DIR,
+    });
+  } catch (error) {
+    exitCode = 1;
+    log("error", "mcp.failed", { error });
+    process.stderr.write(`MyLecture MCP server failed: ${error?.message || error}\n`);
+  }
+  tts?.stop();
+  stt?.stop();
+  app.exit(exitCode);
+}
 
 async function runSetupMode() {
   log("info", "setup.start", { components: SETUP_IDS });

@@ -32,5 +32,7 @@ test("what the student does in a hands-on activity reaches the tutor as an answe
     assert.equal(r.order, "1,2,5,8");
     assert.deepEqual(r.right.answers[1], { kind: "activity", type: "activity", id: "sw", q, answer: "[1,2,5,8] after 4 swaps", correct: true });
     assert.equal(r.right.status, "Correct · sent to your tutor");
+    assert.equal(r.multipleChoice.correct, "Correct");
+    assert.match(r.multipleChoice.incorrect, /^Not quite.*Try again\./s);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

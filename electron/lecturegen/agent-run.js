@@ -72,7 +72,19 @@ export function bundledAssets(lg, workspaceDir, log) {
   }
 }
 
-function contractText() {
+// The scene rules every author gets (in-app agents and MCP clients alike).
+export function sceneRequirements(aspect = "16:9") {
+  return [
+    "# Scene HTML requirements (the player depends on these)",
+    `- Each index file is a complete HTML document: body fixed at ${stageSize(aspect)}, margin 0, overflow hidden, no scrollbars, no playback controls, no subtitles.`,
+    "- Narration lives inside the HTML as narration+visual plan items; their `text` is spoken exactly as written. The app records the audio itself, so just use audio paths like \"audio/i1.wav\" (ids i1, i2, … per file).",
+    "- All motion is computed inside renderSection(segment, localTime, globalTime): deterministic, no CSS animations/transitions, timers, requestAnimationFrame loops, Date or Math.random.",
+    "- Render one initial frame on load (renderSection(plan[0], 0, 0)). Support the ?export=1 query (it must not break anything).",
+    "- Math may use KaTeX markup if helpful.",
+  ];
+}
+
+export function contractText() {
   try {
     return fs.readFileSync(path.join(RESOURCES, "contracts", "html-input-contract.md"), "utf8").trim();
   } catch {
@@ -80,7 +92,7 @@ function contractText() {
   }
 }
 
-function stageSize(aspect) {
+export function stageSize(aspect) {
   if (aspect === "9:16") return "1080×1920";
   if (aspect === "1:1") return "1080×1080";
   return "1920×1080";
@@ -127,12 +139,7 @@ export function agentTaskPrompt({ question, length, aspect = "16:9", theme, teac
   if (!isAuto(theme)) lines.push("", "# Visual theme", resolveStyleResource(theme, "themes"));
   lines.push(
     "",
-    "# Scene HTML requirements (the player depends on these)",
-    `- Each index file is a complete HTML document: body fixed at ${stageSize(aspect)}, margin 0, overflow hidden, no scrollbars, no playback controls, no subtitles.`,
-    "- Narration lives inside the HTML as narration+visual plan items; their `text` is spoken exactly as written. The app records the audio itself, so just use audio paths like \"audio/i1.wav\" (ids i1, i2, … per file).",
-    "- All motion is computed inside renderSection(segment, localTime, globalTime): deterministic, no CSS animations/transitions, timers, requestAnimationFrame loops, Date or Math.random.",
-    "- Render one initial frame on load (renderSection(plan[0], 0, 0)). Support the ?export=1 query (it must not break anything).",
-    "- Math may use KaTeX markup if helpful.",
+    ...sceneRequirements(aspect),
     "",
     ...MEDIA_RULES,
     ...assetSection(assets),
@@ -173,7 +180,7 @@ function readText(file) {
   }
 }
 
-function sceneTitle(html, n) {
+export function sceneTitle(html, n) {
   const m = html && html.match(/title\s*:\s*["'`]([^"'`]{1,120})["'`]/);
   return m ? m[1] : `Scene ${n}`;
 }
@@ -425,12 +432,7 @@ export function agentTurnPrompt({ message, files = [], sceneFile, history = [], 
     "",
     ...videoRequirements({ length, aspect, theme, teachingStyle }),
     "",
-    "# Scene HTML requirements (the player depends on these)",
-    `- Each index file is a complete HTML document: body fixed at ${stageSize(aspect)}, margin 0, overflow hidden, no scrollbars, no playback controls, no subtitles.`,
-    "- Narration lives inside the HTML as narration+visual plan items; their `text` is spoken exactly as written. The app records the audio itself, so just use audio paths like \"audio/i1.wav\" (ids i1, i2, … per file).",
-    "- All motion is computed inside renderSection(segment, localTime, globalTime): deterministic, no CSS animations/transitions, timers, requestAnimationFrame loops, Date or Math.random.",
-    "- Render one initial frame on load (renderSection(plan[0], 0, 0)). Support the ?export=1 query (it must not break anything).",
-    "- Math may use KaTeX markup if helpful.",
+    ...sceneRequirements(aspect),
     "",
     ...MEDIA_RULES,
     ...assetSection(assets),

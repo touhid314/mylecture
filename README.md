@@ -57,6 +57,8 @@ MyLecture requires no React component tree, JSX build step, or third-party anima
 
 ## Built for teaching and learning
 
+External coding agents can also use MyLecture as a local **MCP server**: discover the authoring contract and themes, write and validate scenes, record narration, inspect PNG previews, export videos, and create user themes. Start it from a source checkout with `node scripts/mcp.mjs`. See [MCP setup and client examples](docs/MCP.md) for requirements and the complete workflow.
+
 Make a quick concept explainer, a worked example, a revision video, or a complete lesson. Start with a topic, or attach notes, PDFs, and images to give the AI context.
 
 - **Create and refine:** describe your lesson, then ask the AI to simplify an explanation, change a visual, or add a scene.

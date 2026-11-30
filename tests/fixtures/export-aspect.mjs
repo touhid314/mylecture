@@ -7,7 +7,10 @@ import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { exportMp4, ffmpegPath } from "../../electron/exporter.js";
 
-const report = process.argv[2];
+// Electron 45 includes the fixture path in argv; use the explicit report.json
+// argument so a test result can never overwrite this source file.
+const report = process.argv.find(arg => /report\.json$/i.test(arg));
+if (!report) throw new Error("Missing export test report path");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "ml-export-aspect-"));
 const appDir = fileURLToPath(new URL("../../app/", import.meta.url));
 const finish = (result, code) => {
