@@ -66,8 +66,13 @@ jobs:
         run: |
           set -o pipefail
           npm test 2>&1 | tee test-output.txt || {
-            msg=$(awk '/failing tests:/{f=1;next} f' test-output.txt | head -n 200 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
-            echo "::error title=Failing tests::${msg:0:30000}"
+            enc() { sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}'; }
+            msg=$(awk '/failing tests:/{f=1;next} f' test-output.txt | head -n 200 | enc)
+            [ -n "$msg" ] && echo "::error title=Failing tests::${msg:0:30000}"
+            errs=$(grep -nE '✖|not ok|Error|ERR_|Cannot|failed' test-output.txt | head -n 120 | enc)
+            echo "::error title=Test errors::${errs:0:30000}"
+            tail=$(tail -n 80 test-output.txt | enc)
+            echo "::error title=End of test output::${tail:0:30000}"
             exit 1
           }
 
