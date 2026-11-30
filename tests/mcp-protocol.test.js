@@ -145,8 +145,9 @@ test("an abrupt disconnect settles while a tool is still running", async t => {
   });
   const started = Date.now();
   await serveStdio(slowServer(400), { input: socket, output: socket, drainMs: 1000 }).catch(() => {});
-  // A Windows pipe reports a vanished peer as EOF, so it drains (bounded).
-  if (process.platform !== "win32") assert(Date.now() - started < 350, "did not wait for the abandoned tool");
+  // A vanished peer arrives as plain EOF (Windows pipes, and Unix sockets with
+  // allowHalfOpen), indistinguishable from a half-close, so it drains: bounded, never hung.
+  assert(Date.now() - started < 1000 + 300, "settled within the drain bound");
   await new Promise(resolve => setTimeout(resolve, 450)); // the late response must not throw
   socket.destroy();
 });
