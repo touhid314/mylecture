@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/bradautomates/claude-video",
+  "commit": "03ceb42f7fa2c4439aca01752118044baabffb8f",
+  "license": "MIT",
+  "integration": "Local evidence only; one selected MyLecture agent; no Gemini API or cloud transcription via watch."
+}

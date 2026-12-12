@@ -8,6 +8,7 @@ import fs from "node:fs";
 import { parseAntigravityModels } from "./model-discovery.js";
 import { log } from "../logger.js";
 import { BROWSER_NOTE, PLAYWRIGHT_MCP, browserServer } from "./browser-mcp.js";
+import { appToolServer } from "../mcp/app-server.js";
 
 // The active Google account, as recorded in ~/.gemini/google_accounts.json.
 export function antigravityEmail(home = os.homedir()) {
@@ -31,6 +32,18 @@ export const ANTIGRAVITY_FILE_TOOLS = `You are running non-interactively in MyLe
 // browser is registered once in its MCP list, unless a Playwright server is
 // already there.
 let browserReady = null;
+let appToolsReady = null, appToolsKey = "";
+async function ensureAgyAppTools(exe) {
+  const app = appToolServer();
+  if (!app) return;
+  const key = JSON.stringify(app);
+  if (key !== appToolsKey) {
+    appToolsKey = key;
+    appToolsReady = runCapture(exe, ["mcp", "add", "--env", "ELECTRON_RUN_AS_NODE=1", "mylecture", app.command, ...app.args], { timeout: 20000 });
+  }
+  const result = await appToolsReady;
+  if (!result.ok) throw new Error("Couldn't connect Gemini to MyLecture's app tools. " + result.stderr);
+}
 export function ensureAgyBrowser(exe) {
   browserReady ||= (async () => {
     const list = await runCapture(exe, ["mcp", "list"], { timeout: 20000 });
@@ -91,6 +104,7 @@ export const antigravity = {
     if (workspace) {
       baseArgs.push("--dangerously-skip-permissions");
       await ensureAgyBrowser(exe);
+      await ensureAgyAppTools(exe);
     }
     if (model) baseArgs.push("--model", model);
     if (workspace && effort) baseArgs.push("--effort", effort);

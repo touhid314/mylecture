@@ -9,7 +9,8 @@ const XHTML = "http://www.w3.org/1999/xhtml";
 // $...$ that is math, not money: a LaTeX command, ^ _ { } =, or a lone variable.
 const MATH = /\$\$([^$]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$])\$([^$\n]+?)\$/g;
 const content = m => m[1] ?? m[2] ?? m[3] ?? m[4];
-export const hasMath = (text) => [...String(text || "").matchAll(MATH)].some((m) => m[4] == null || isMathExpression(content(m)));
+const isSvgMathExpression = text => isMathExpression(text) || /^\(\s*[-+]?\d+(?:\.\d+)?\s*,\s*[-+]?\d+(?:\.\d+)?\s*\)$/.test(text.trim());
+export const hasMath = (text) => [...String(text || "").matchAll(MATH)].some((m) => m[4] == null || isSvgMathExpression(content(m)));
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -18,7 +19,7 @@ export function mathHtml(text) {
   const katex = window.katex;
   let out = "", last = 0;
   for (const m of String(text).matchAll(MATH)) {
-    if (m[4] != null && !isMathExpression(content(m))) continue;
+    if (m[4] != null && !isSvgMathExpression(content(m))) continue;
     out += esc(text.slice(last, m.index));
     out += katex ? katex.renderToString(normalizeLatex(content(m)), { throwOnError: false, strict: "ignore", output: "html" }) : esc(content(m));
     last = m.index + m[0].length;
@@ -33,7 +34,7 @@ export function mathifySvg(root) {
   if (!root || !window.katex) return 0;
   let n = 0;
   for (const t of [...root.querySelectorAll("text")]) {
-    if (t.querySelector("tspan") || !hasMath(t.textContent)) continue;
+    if (t.closest('.wb-math-text') || t.querySelector("tspan") || !hasMath(t.textContent)) continue;
     const fs = parseFloat(t.getAttribute("font-size")) || parseFloat(getComputedStyle(t).fontSize) || 16;
     const x = parseFloat(t.getAttribute("x")) || 0, y = parseFloat(t.getAttribute("y")) || 0;
     const anchor = t.getAttribute("text-anchor") || "start";
@@ -63,4 +64,14 @@ export function mathifySvg(root) {
     n++;
   }
   return n;
+}
+
+// The sandboxed HTML tutor uses the same SVG math renderer as board diagrams.
+export function svgMathScript() {
+  return [
+    `const NS=${JSON.stringify(NS)},XHTML=${JSON.stringify(XHTML)},MATH=${MATH.toString()};`,
+    `const isSvgMathExpression=${isSvgMathExpression.toString()};`,
+    `const content=${content.toString()},esc=${esc.toString()},hasMath=${hasMath.toString()};`,
+    mathHtml.toString(), mathifySvg.toString(),
+  ].join('\n');
 }

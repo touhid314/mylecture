@@ -44,6 +44,31 @@ The profile also contains voice settings and caches. Job status exists only for 
 
 ## Agent workflow
 
+The app's coding agents also receive the shared app tools automatically. These
+connect to the running app through a private local pipe, so a tool change updates
+the GUI immediately. GUI theme editing and voice/video selections call the same
+validated operations; agents should use tools instead of changing settings files.
+
+Use `list_voices`, `get_video_settings`, and `configure_video` to select voice,
+narration speed, theme, aspect ratio, teaching style, and target length. These
+are defaults for new scenes/videos. To re-record a completed project's existing
+audio, use `change_project_voice` after generation has finished, or the normal
+`prepare_project` workflow below. Selecting a theme does not rewrite existing HTML.
+
+To clone a reference style, call `inspect_theme_reference` with one or two local
+video paths or public video links and the user's optional request. It supplies
+contact-sheet images, available narration, pacing, and the bundled MIT
+[watch skill](https://github.com/bradautomates/claude-video). The calling agent
+examines the evidence and uses `save_theme` to create the result itself; this tool
+never starts another AI. The GUI's clone dialog uses the same evidence pipeline
+with one selected model. The skill is pinned in `electron/vendor/watch/SOURCE.json`.
+Its local downloader uses captions first when Python 3.10+ is available; the app's
+existing downloader and speech recognizer support installations without Python.
+Private, login-gated, or network-blocked links can fail: attach the saved video
+instead. No browser cookies are borrowed automatically, and TLS verification
+stays enabled. Missing narration is disclosed; an inaccessible cover image does
+not establish a video's motion or narration style.
+
 1. Call `get_authoring_guide` with the intended `aspect` and optional `theme`. Read the complete returned contract before authoring HTML. `list_themes` returns available theme/style IDs, aspect ratios, and export formats. `get_theme` returns a theme's visual rules.
 2. Call `create_project` with a title and aspect (`16:9`, `9:16`, or `1:1`). Its `id` is the `projectId` used below. Supply complete scene HTML in the optional `scenes` array, or call `write_scene` for scenes 1, 2, and so on. Each file must end with `</html>`; follow all the guide's metadata, video-plan, narration, and deterministic rendering requirements. There is a limit of 60 scenes and 2 million characters per scene.
 3. Use `import_asset` with an absolute local source path to copy media into the project. Reference its returned `media/name.ext` path in scene HTML. Prefer local assets for repeatable offline renders. `update_project` edits title, description, theme, and a background music path already inside the project. Selecting a theme supplies authoring instructions; it does not rewrite existing scene HTML.

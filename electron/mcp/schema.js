@@ -28,6 +28,7 @@ function check(schema, v, at, problems) {
   }
   if (schema.enum && !schema.enum.includes(v)) problems.push(`${at} must be one of ${schema.enum.map((e) => JSON.stringify(e)).join(", ")}`);
   if (typeof v === "number") {
+    if (!Number.isFinite(v)) { problems.push(`${at} must be finite`); return; }
     if (schema.minimum != null && v < schema.minimum) problems.push(`${at} must be >= ${schema.minimum}`);
     if (schema.maximum != null && v > schema.maximum) problems.push(`${at} must be <= ${schema.maximum}`);
   }

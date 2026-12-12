@@ -106,6 +106,19 @@
 !macroend
 
 !macro customInstall
+  ; Interactive setup reached this point only after the license/privacy page.
+  ; Silent updates keep existing acceptance; older users accept on first launch.
+  ${IfNot} ${Silent}
+  ${AndIfNot} ${isUpdated}
+    SetShellVarContext current
+    CreateDirectory "$APPDATA\MyLecture"
+    ClearErrors
+    FileOpen $0 "$APPDATA\MyLecture\privacy-consent.json" w
+    ${IfNot} ${Errors}
+      FileWrite $0 '{$\"version$\":1}'
+      FileClose $0
+    ${EndIf}
+  ${EndIf}
   ${IfNot} ${Silent}
   ${AndIfNot} ${isUpdated}
     StrCpy $R9 ""

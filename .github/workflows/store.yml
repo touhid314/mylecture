@@ -6,8 +6,8 @@
 # than secrets. The package is unsigned on purpose: Partner Center signs MSIX
 # packages itself and rejects packages that carry a signature it did not apply.
 #
-# Store installs never self-update (electron/updater.js turns updates off when
-# process.windowsStore is set); the Store delivers new versions.
+# Store installs check and download using Windows.Services.Store, then offer the
+# same Update and restart action as the direct Windows installer.
 name: Microsoft Store package
 
 on:
@@ -38,7 +38,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 22
           cache: npm
 
       - name: Cache Electron downloads
@@ -54,6 +54,10 @@ jobs:
 
       - name: Unit tests
         run: npm test
+
+      - name: Build native Store update helper
+        shell: powershell
+        run: ./scripts/build-store-updater.ps1
 
       - name: Bundle Hermes Agent's source
         run: node scripts/fetch-hermes.mjs

@@ -108,9 +108,13 @@ export async function exportProject({ lecture, workspaceDir, audioDir, file, sig
   const tmp = file + "." + crypto.randomUUID() + ".tmp";
   try {
     await pipeline(zip.generateNodeStream({ type: "nodebuffer", streamFiles: true, compression: "DEFLATE", compressionOptions: { level: 3 } }), fs.createWriteStream(tmp, { flags: "wx" }), { signal });
+    signal?.throwIfAborted();
     if (fs.statSync(tmp).size > MAX_ZIP) throw new Error("The project package exceeds 1 GB.");
     fs.renameSync(tmp, file);
     return file;
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 

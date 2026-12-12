@@ -24,13 +24,26 @@ function findInFrame(frame, words) {
   });
 }
 
+export const HTML_FRAME_MIN = 120;
+export const HTML_FRAME_MAX = 4000;
+export const htmlFrameHeight = (height) => Math.round(Math.max(HTML_FRAME_MIN, Math.min(HTML_FRAME_MAX, height)));
+
 // Generated documents can report layout and errors, but cannot invoke app APIs.
 window.addEventListener("message", (event) => {
   const frame = [...document.querySelectorAll("iframe.wb-html-frame")].find((el) => el.contentWindow === event.source);
   if (!frame) return;
-  if (event.data?.type === "tutor:height" && frame.dataset.autoHeight === "true") {
+  // The frame grows or shrinks to fit its whole document, so a visual never
+  // scrolls inside the board (the cap only stops runaway self-growing pages).
+  if (event.data?.type === "tutor:height") {
     const height = Number(event.data.height);
-    if (Number.isFinite(height)) frame.style.height = `${Math.max(160, Math.min(900, height))}px`;
+    const next = htmlFrameHeight(height), now = parseFloat(frame.style.height) || 0;
+    // A page sized from its own window height (e.g. 110vh) would grow forever:
+    // after many rapid growths in a row, stop growing it.
+    if (Number.isFinite(height) && next > now + 1) {
+      const t = Date.now();
+      frame._grows = (frame._grows || []).filter((at) => t - at < 2000).concat(t);
+      if (frame._grows.length <= 8) frame.style.height = `${next}px`;
+    } else if (Number.isFinite(height) && next < now - 1) frame.style.height = `${next}px`;
   }
   // An activity's result: sent on to the tutor (at most once a second).
   if (event.data?.type === "tutor:answer" && frame._answer && Date.now() - (frame._answeredAt || 0) > 1000) {
@@ -997,8 +1010,8 @@ export class Board {
         const d = a.data || {};
         if (!/^mylecture:\/\/app\/tutor-file\//.test(d.src || "")) return null;
         const frame = h("iframe", { class: "wb-html-frame", sandbox: "allow-scripts", title: d.caption || "Interactive tutor visual", src: d.src, onload: (event) => { event.currentTarget.dataset.ready = "true"; } });
-        frame.style.height = `${Number.isFinite(Number(d.height)) ? Math.max(160, Math.min(900, Number(d.height))) : 360}px`;
-        frame.dataset.autoHeight = String(d.height == null);
+        // The given height is only a first guess: the frame then fits its content.
+        frame.style.height = `${htmlFrameHeight(Number.isFinite(Number(d.height)) ? Number(d.height) : 360)}px`;
         const status = h("div", { class: "wb-html-status", hidden: true });
         const id = a.id || d.id;
         // A hands-on activity ("task": true): what the student does in it goes

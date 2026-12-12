@@ -2,4 +2,5 @@
 // Study lives on the feature/study branch, where this flag is on.
 export const FEATURES = {
   study: true,
+  communityThemes: false,
 };

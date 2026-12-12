@@ -12,7 +12,7 @@ export function openAddVoice() {
   return new Promise((resolve) => {
     let mode = "record", clip = null, ext = ".webm", recorder = null, stream = null, timer = 0, started = 0, saved = null, previewUrl = "";
     const name = h("input", { class: "input", placeholder: "For example: My voice", maxlength: "60", "aria-label": "Voice name" });
-    const transcript = h("textarea", { class: "input", rows: "3", "aria-label": "What is said in the recording", placeholder: "Type exactly what is said in the recording" }, SCRIPT);
+    const transcript = h("textarea", { class: "textarea", rows: "3", "aria-label": "What is said in the recording", placeholder: "Type exactly what is said in the recording" }, SCRIPT);
     const preview = h("audio", { controls: true, hidden: true, style: { width: "100%", marginTop: "8px" } });
     const status = h("span", { class: "small muted" }, "");
     const setClip = (blob, extension, label) => {

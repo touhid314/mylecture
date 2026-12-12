@@ -35,14 +35,14 @@ export async function captureFrame(lec, t, { width = 960 } = {}) {
   }
 }
 
-export async function startMcpServer({ version, lectures, newId, tts, paths, hydrate, exporters, appDir, log, onExit }) {
+export async function startMcpServer({ version, lectures, newId, tts, paths, hydrate, exporters, appDir, log, onExit, appTools }) {
   const jobs = new JobQueue({ newId, log });
   const studio = new Studio({ library: lectures, newId, tts, jobs, exporters, hydrate, captureFrame, exportsDir: paths.exports, appDir, log });
   const server = new McpServer({
     name: "mylecture",
     version,
     instructions: SERVER_INSTRUCTIONS,
-    tools: createTools(studio),
+    tools: [...createTools(studio).filter(t => !appTools?.tools.some(a => a.name === t.name)), ...(appTools?.tools || [])],
     resources: createResources(studio),
     log,
   });

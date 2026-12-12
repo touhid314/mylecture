@@ -6,6 +6,7 @@ import { Board, richHtml } from "./board.js";
 import { pictureRequest, sessionSnapshot } from "./pictures.js";
 import { Voice, Mic, cleanTranscript, cueTime } from "./speech.js";
 import { LESSONS_PER_PAGE, pageNumbers } from "./paging.js";
+import { pickSuggestions } from "./suggestions.js";
 import { UsagePanel } from "../usage.js";
 import { ModelPicker } from "../model-picker.js";
 import { AttachmentPicker, STUDY_EXTENSIONS, attachmentNames } from "../attachments.js";
@@ -21,16 +22,6 @@ const DOODLES = `
 <svg class="d d6" viewBox="0 0 140 110" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 96 L126 96 L14 18 Z"/><path d="M14 84 h12 v12"/><text x="64" y="108" font-size="13" fill="currentColor" stroke="none">b</text><text x="0" y="62" font-size="13" fill="currentColor" stroke="none">a</text><text x="74" y="52" font-size="13" fill="currentColor" stroke="none">c</text></svg>
 <svg class="d d7" viewBox="0 0 120 60" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M8 40 C 30 6, 60 6, 82 30 l-10 -2 M82 30 l2 -10"/></svg>`;
 
-const SUGGESTIONS = [
-  ["How does backpropagation work?", "Machine learning"],
-  ["Teach me derivatives from scratch", "Calculus"],
-  ["Why is the sky blue?", "Physics"],
-  ["How do I solve quadratic equations?", "Algebra"],
-  ["Explain recursion with examples", "Programming"],
-  ["What is an eigenvector, intuitively?", "Linear algebra"],
-  ["How does compound interest work?", "Finance"],
-  ["How do vaccines train the immune system?", "Biology"],
-];
 
 // Board items that are visuals (drawn in place of where they are introduced).
 const VISUAL_KINDS = new Set(["plot", "svg", "scene", "image", "html", "map", "flow", "table", "math", "code", "explore"]);
@@ -120,6 +111,8 @@ export class StudyView {
     this.usage = new UsagePanel({ state: this.state, compact: true, source: () => ({ id: this.engineChoice?.engine || "", model: this.engineChoice?.model || "" }) });
     this.usage.root.classList.add("st-usage");
     this.recent = h("div", { class: "st-recent" });
+    this.chips = h("div", { class: "st-chips" });
+    this.shuffleSuggestions();
     this.boardLabel = h("span", {}, "whiteboard");
     // The home screen is the board itself, with the tutor waiting at it.
     const doodles = h("div", { class: "st-doodles", "aria-hidden": "true", html: DOODLES });
@@ -133,13 +126,17 @@ export class StudyView {
         h("h1", {}, "Learn anything, ", h("span", { class: "ink" }, "one-on-one.")),
         h("p", { class: "st-sub" }, "Your tutor explains on this ", this.boardLabel, ", checks your understanding and gives you practice. Interrupt any time: hold ", h("kbd", {}, "Space"), " to talk, or type."),
         h("div", { class: "st-ask" }, this.homeAttachments.list, h("div", { class: "st-ask-row" }, this.homeAttachments.controls, this.topicInput, this.homeMic), h("div", { class: "st-ask-bar" }, ...this.picker.buttons, this.usage.root, this.voiceBtn, this.boardBtn, h("div", { class: "grow" }), this.startBtn)),
-        h("div", { class: "st-chips" }, SUGGESTIONS.map(([q, tag]) => h("button", { class: "chip", onclick: () => this.start(q) }, h("span", { class: "faint" }, tag), q))),
+        this.chips,
       ),
       this.recent,
       tray,
     );
     this.homeAttachments.dropTarget(board);
     this.home.append(board);
+  }
+
+  shuffleSuggestions() {
+    this.chips.replaceChildren(...pickSuggestions().map(([q, tag]) => h("button", { class: "chip", onclick: () => this.start(q) }, h("span", { class: "faint" }, tag), q)));
   }
 
   async _refreshTutorInfo() {
@@ -215,7 +212,7 @@ export class StudyView {
       this.recentPage = p;
       this.refreshRecent().then(() => this.recent.scrollIntoView({ block: "start", behavior: "smooth" }));
     };
-    this.recent.replaceChildren(
+    this.recent.replaceChildren(...[
       h("div", { class: "st-recent-head" }, h("h2", {}, "Your lessons"), h("span", { class: "faint small" }, `${list.length}`)),
       h("div", { class: "st-recent-grid" }, shown.map((s) => {
         const pct = s.finished ? 100 : s.plan.length ? Math.round((100 * Math.max(0, s.section - 1)) / s.plan.length) : 0;
@@ -240,7 +237,7 @@ export class StudyView {
           : h("button", { class: `st-pager-num${p === page ? " on" : ""}`, "aria-current": p === page ? "page" : null, "aria-label": `Page ${p + 1}`, onclick: () => p !== page && go(p) }, String(p + 1)))),
         h("button", { class: "btn ghost sm", disabled: page === pages - 1, onclick: () => go(page + 1), "aria-label": "Next page" }, "Next ›"),
         h("span", { class: "st-pager-count small faint" }, `${from + 1}–${from + shown.length} of ${list.length}`)) : null,
-    );
+    ].filter(Boolean));
   }
 
   onShow() {
@@ -275,7 +272,7 @@ export class StudyView {
     this.youRing = h("div", { class: "st-avatar you" }, h("div", { class: "st-avatar-core" }, "You"));
     this.youState = h("span", { class: "st-tile-state" }, "");
     this.transcript = h("div", { class: "st-transcript" });
-    this.input = h("textarea", { class: "st-input", rows: 1, placeholder: "Ask your tutor…  (or hold Space to talk)" });
+    this.input = h("textarea", { class: "st-input", rows: 1, placeholder: "Ask your tutor…", "aria-label": "Ask your tutor", title: "Type a question, or hold Space to talk" });
     this.callAttachments = new AttachmentPicker(this.input, { extensions: STUDY_EXTENSIONS });
     this.input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
@@ -492,6 +489,7 @@ export class StudyView {
     document.body.classList.remove("in-lesson");
     this.call.hidden = true;
     this.home.hidden = false;
+    this.shuffleSuggestions();
     this.refreshRecent();
   }
 
@@ -784,6 +782,15 @@ export class Lesson {
     return sec;
   }
 
+  // The whiteboard's visible drawing area, so the tutor sizes visuals to fit on screen.
+  _boardSize() {
+    const sc = this.v.board?.scroller;
+    if (!sc?.clientWidth || !sc?.clientHeight) return null;
+    const cs = getComputedStyle(sc);
+    const width = sc.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    return { width: Math.round(width), height: Math.round(sc.clientHeight - parseFloat(cs.paddingTop)) };
+  }
+
   request(task) {
     if (this.closed) return;
     if (this.gen) window.ml.study.cancel(this.gen.turnId);
@@ -801,6 +808,7 @@ export class Lesson {
       section: this._futureSection(),
       task,
       attachments: this.s.attachments || [],
+      board: this._boardSize(),
     };
     window.ml.study.turn(req).catch((e) => this.onEvent({ turnId, type: "error", message: friendly(e) }));
   }

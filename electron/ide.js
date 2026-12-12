@@ -469,10 +469,22 @@ export class IdeService {
   }
 
   // ---------- render MP4 ----------
+  // The MyLecture outro is the video's last scene until the user deletes it;
+  // the choice is saved with the project (and with a generation still running).
+  setOutro(id, on, generator) {
+    const lec = lectures.get(id);
+    if (!lec) throw new Error("Project not found");
+    lec.outro = !!on;
+    lectures.save(lec);
+    for (const job of generator?.jobs?.values?.() || []) if (job.lec?.id === id) job.lec.outro = !!on;
+    return { outro: lec.outro };
+  }
+
   async render(id, { fps = 30, height, captions = false, watermark = true, outro = true } = {}) {
     const abort = this._begin("render", id);
     try {
       const lec = hydrateProject(lectures.get(id));
+      if (lec?.outro === false) outro = false;
       if (lec?.narrationPending) throw new Error("This video still needs narration. Ask the agent to finish its narration before rendering.");
       const outDir = paths.exports;
       fs.mkdirSync(outDir, { recursive: true });

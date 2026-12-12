@@ -26,6 +26,7 @@ export const SERVER_INSTRUCTIONS = [
   "Then: create_project -> write_scene for each scene -> validate_project -> prepare_project (job; records narration) -> preview_frame -> render_video (job).",
   "Jobs run one at a time: poll get_job with waitSeconds until state is succeeded, failed or cancelled; failures list each scene's problem.",
   "Projects appear in the MyLecture app's Create tab, and rendered MP4s in its Library.",
+  "App tools also manage themes, voice, speed and video defaults: list_voices/get_video_settings/configure_video. To clone a theme use inspect_theme_reference and save_theme yourself; do not start another AI agent.",
 ].join(" ");
 
 export function createTools(studio) {

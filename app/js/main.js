@@ -3,10 +3,12 @@ import { StudyView } from "./study/tutor-view.js";
 import { CreateView } from "./create.js";
 import { LibraryView } from "./library.js";
 import { SettingsView } from "./settings.js";
+import { FeedbackView } from "./feedback.js";
 import { ExportCenter } from "./exports.js";
 import { FEATURES } from "./features.js";
 import { showWelcome } from "./connect.js";
 import { initUpdates } from "./updates.js";
+import { maybeShowReviewPrompt } from "./review-prompt.js";
 
 // Page errors occur in the renderer's main world; the isolated preload's
 // global error events do not see them.
@@ -36,11 +38,12 @@ async function boot() {
   }
   views.library = new LibraryView(document.getElementById("view-library"), { state, exportsCenter });
   views.settings = new SettingsView(document.getElementById("view-settings"), { state });
+  views.feedback = new FeedbackView(document.getElementById("view-feedback"), { state });
 
   document.querySelectorAll(".rail-btn").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
   document.addEventListener("keydown", (e) => {
     if (!e.ctrlKey) return;
-    const order = [...document.querySelectorAll(".rail-btn[data-view]")].map((b) => b.dataset.view).filter((v) => v !== "settings");
+    const order = [...document.querySelectorAll(".rail-btn[data-view]")].map((b) => b.dataset.view).filter((v) => v !== "settings" && v !== "feedback");
     if (/^[1-9]$/.test(e.key) && order[Number(e.key) - 1]) show(order[Number(e.key) - 1]);
     else if (e.key === ",") show("settings");
     else return;
@@ -48,6 +51,16 @@ async function boot() {
   });
 
   bus.on("navigate", ({ view, ...args }) => show(view, args));
+  window.ml.appTools.onChanged(event => {
+    if (event.kind === "settings") {
+      bus.emit("settings-changed", event.settings);
+      views.settings.syncVoiceSettings(event.settings);
+    }
+    if (event.kind === "themes") {
+      state.info.styles.themes = event.themes;
+      bus.emit("themes-changed", event.themes);
+    }
+  });
   bus.on("settings-changed", (s) => {
     state.settings = s;
     document.body.classList.toggle("light", s.uiTheme === "light");
@@ -59,12 +72,15 @@ async function boot() {
   show(state.view);
   initUpdates().catch(() => {});
   // First run: connect an AI account before anything else.
-  if (!state.settings.onboarded) showWelcome(state, { onDone: (goto) => goto && show(goto) });
+  const inviteFeedback = () => maybeShowReviewPrompt({ info: state.info });
+  if (!state.settings.onboarded) showWelcome(state, { onDone: (goto) => { if (goto) show(goto); void inviteFeedback(); } });
+  else void inviteFeedback();
 }
 
 function show(name, args = {}) {
   if (!views[name]) name = FEATURES.study ? "study" : "create";
   state.view = name;
+  void window.ml.analytics?.screen(name).catch(() => {});
   document.querySelectorAll(".rail-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + name));
   views[name]?.onShow?.(args);

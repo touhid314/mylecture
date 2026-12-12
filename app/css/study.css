@@ -194,7 +194,7 @@ body.st-recording .st-tile.you-tile { outline: 2px solid var(--good); outline-of
 .st-speed { font-size: 14px; line-height: 20px; }
 .st-compose { flex: 1; display: flex; align-items: flex-end; gap: 6px; background: #1b1c20; border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 6px 6px 6px 14px; }
 .st-compose:focus-within { border-color: var(--accent); }
-.st-input { flex: 1; resize: none; border: 0; outline: 0; background: transparent; color: #ece8e1; font-size: 14px; line-height: 1.45; padding: 8px 0; max-height: 120px; }
+.st-input { flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: transparent; color: #ece8e1; font-size: 14px; line-height: 1.45; padding: 8px 0; max-height: 120px; }
 .st-input::placeholder { color: #77726c; }
 .st-send { width: 36px; height: 36px; border-radius: 10px; border: 0; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; cursor: pointer; flex: none; }
 .st-send:hover { background: var(--accent-2); }

@@ -60,7 +60,7 @@ export class SettingsView {
       this._engineDetails(),
 
       h("h3", {}, "Voice"),
-      this._voiceCard(),
+      this.voiceCard = this._voiceCard(),
 
       h("h3", {}, "AI engines & voices"),
       this._componentsCard(),
@@ -294,10 +294,11 @@ export class SettingsView {
       this.render();
     } }, icon("trash"), "Remove") : null;
     const python = h("input", { class: "input", value: s.omnivoicePython || "", placeholder: "Auto-detect Python environment", "aria-label": "OmniVoice Python executable" });
-    const speed = h("input", { type: "range", min: "0.7", max: "1.4", step: "0.05", value: String(s.voiceSpeed || 1), style: { width: "160px" } });
+    const speed = h("input", { type: "range", min: "0.5", max: "2", step: "any", value: String(s.voiceSpeed || 1), style: { width: "160px" }, "aria-label": "Speaking speed" });
     const speedLbl = h("span", { class: "small muted", style: { width: "40px" } }, (s.voiceSpeed || 1).toFixed(2) + "×");
     speed.oninput = () => (speedLbl.textContent = Number(speed.value).toFixed(2) + "×");
     speed.onchange = () => this.save({ voiceSpeed: Number(speed.value) });
+    this.voiceControls = { engine: voiceEngine, speed, speedLbl, voiceSel, omniSel };
     const preview = h("button", { class: "btn sm", onclick: async () => {
       preview.disabled = true;
       try {
@@ -313,12 +314,12 @@ export class SettingsView {
       "div",
       { class: "card" },
       h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("b", {}, "Voice engine"), h("span", {}, "Kokoro and OmniVoice run locally. OmniVoice uses reference voices and supports GPU acceleration.")),
-        h("div", { class: "set-ctl" }, h("div", { class: "seg" }, [["kokoro", "Kokoro", "Fast"], ["omnivoice", "OmniVoice", "Higher quality"]].map(([v, l, quality]) =>
-          h("button", { class: voiceEngine === v ? "on" : "", onclick: async () => {
+        h("div", { class: "set-ctl" }, h("div", { class: "seg voice-engines", "aria-label": "Voice engine" }, [["kokoro", "Kokoro", "Fast"], ["omnivoice", "OmniVoice", "Higher quality"]].map(([v, l, quality]) =>
+          h("button", { class: voiceEngine === v ? "on" : "", "aria-pressed": String(voiceEngine === v), onclick: async () => {
             await this.save({ voiceEngine: v });
             this.render();
             this._ttsStatus(await window.ml.tts.status());
-          } }, l, " ", h("span", { class: "badge" }, quality), " ", h("span", { class: "badge" }, "Local")))))),
+          } }, h("span", { class: "voice-engine-name" }, l), h("span", { class: "voice-engine-detail" }, `${quality} · Local`)))))),
       voiceEngine === "kokoro"
         ? h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("b", {}, "Neural voice"), this.ttsMsg, h("div", { class: "progress", style: { marginTop: "6px", width: "260px" } }, this.ttsBar)), h("div", { class: "set-ctl" }, voiceSel))
         : h("div", {},
@@ -326,6 +327,22 @@ export class SettingsView {
               h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("b", {}, "OmniVoice Python"), h("span", {}, "Python environment with omnivoice and PyTorch installed. Leave blank to use the existing local setup.")), h("div", { class: "set-ctl" }, python, h("button", { class: "btn sm", onclick: () => this.save({ omnivoicePython: python.value.trim() }) }, "Save")))),
       h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("b", {}, "Speaking speed")), h("div", { class: "set-ctl" }, speed, speedLbl, preview)),
     );
+  }
+
+  syncVoiceSettings(s) {
+    if (!this.voiceCard?.isConnected || !this.voiceControls) return;
+    const engine = s.voiceEngine === "omnivoice" ? "omnivoice" : "kokoro";
+    if (engine !== this.voiceControls.engine) {
+      const previous = this.voiceCard;
+      this.voiceCard = this._voiceCard();
+      previous.replaceWith(this.voiceCard);
+      return;
+    }
+    const c = this.voiceControls;
+    c.speed.value = String(s.voiceSpeed || 1);
+    c.speedLbl.textContent = Number(s.voiceSpeed || 1).toFixed(2) + "×";
+    c.voiceSel.value = s.voice || "af_heart";
+    c.omniSel.value = s.omnivoiceVoice || "maruf";
   }
 
   _ttsStatus(st) {

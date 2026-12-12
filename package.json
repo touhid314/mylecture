@@ -1,7 +1,7 @@
 {
   "name": "mylecture",
   "productName": "MyLecture",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "MyLecture — an AI studio for narrated, animated videos: lessons, explainers, product demos, stories and more.",
   "main": "electron/main.js",
   "type": "module",
@@ -74,6 +74,7 @@
       "!node_modules/**/*.d.ts"
     ],
     "asarUnpack": [
+      "electron/native/*.exe",
       "node_modules/ffmpeg-static/**/*",
       "electron/lecturegen/resources/vendor/**/*"
     ],
@@ -116,7 +117,7 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
-      "license": "LICENSE",
+      "license": "build/installer-agreement.txt",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico",
@@ -125,6 +126,7 @@
       "installerHeader": "build/installerHeader.bmp"
     },
     "appx": {
+      "customExtensionsPath": "build/store-updater/extensions.xml",
       "artifactName": "MyLecture-${version}-store-${arch}.${ext}",
       "applicationId": "MyLecture",
       "displayName": "MyLecture",

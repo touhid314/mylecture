@@ -63,7 +63,7 @@ export const claudeCode = {
     return this.generate(opts);
   },
 
-  async generate({ system, user, model, effort, signal, onDelta, onStatus, onActivity, onModel, workspace, inbox, images = [] }) {
+  async generate({ system, user, model, effort, signal, onDelta, onStatus, onActivity, onModel, workspace, inbox, images = [], singleAgent = false }) {
     const exe = this.exe();
     if (!exe) throw new Error("Claude isn't connected. Connect it from the welcome screen or Settings.");
     // The (long) system prompt travels over stdin with the question, which
@@ -87,7 +87,8 @@ export const claudeCode = {
       // instruction, not by the OS.)
       args.push("--setting-sources", "local");
       args.push("--permission-mode", "acceptEdits");
-      args.push("--allowedTools", AGENT_TOOLS.join(","));
+      args.push("--allowedTools", [...AGENT_TOOLS, "mcp__mylecture"].join(","));
+      if (singleAgent) args.push("--disallowedTools", "Agent,Task");
       args.push("--mcp-config", claudeMcpConfig(workspace), "--strict-mcp-config");
       args.push("--append-system-prompt", `${WRITE_SCOPE} ${BROWSER_NOTE}`);
     } else {

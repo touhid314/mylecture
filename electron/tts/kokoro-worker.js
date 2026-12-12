@@ -6,6 +6,7 @@
 //   <- {type:"ready"} | {type:"init-error", message}
 //   <- {type:"done", id, pcm: Int16Array buffer, sampleRate} | {type:"error", id, message}
 import fs from "node:fs";
+import '../network-trust.js';
 import path from "node:path";
 import { env } from "@huggingface/transformers";
 import { KokoroTTS } from "kokoro-js";

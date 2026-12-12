@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { normalizeLatex, isMathExpression } from "../../app/shared/speech-text.js";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { svgMathScript } from '../../app/js/study/svg-math.js';
 
 // Defined before the visual's own scripts run, so they can register steps:
 // tutor.on("s1", () => swap(0)). Cues run one at a time, in order; a handler
@@ -59,8 +60,9 @@ const BRIDGE = `<script>(()=>{
   addEventListener('message',e=>{const t=e.data?.type;if(e.source!==parent)return;
     if(t==='tutor:find'){let found=false;try{found=window.__tutorFind(String(e.data.words||''));}catch{}parent.postMessage({type:'tutor:found',seq:e.data.seq,found},'*');return;}
     if(t!=='tutor:point'&&t!=='tutor:reveal')return;window.__tutorCue(String(e.data.id),t==='tutor:reveal'?'show':'look');});
-  const report=()=>parent.postMessage({type:'tutor:height',height:Math.max(document.body?.scrollHeight||0,document.documentElement.scrollHeight)},'*');
-  addEventListener('load',()=>{report();new ResizeObserver(report).observe(document.body);});
+  const report=()=>{const b=document.body;if(!b)return;const cs=getComputedStyle(b);const m=(parseFloat(cs.marginTop)||0)+(parseFloat(cs.marginBottom)||0);parent.postMessage({type:'tutor:height',height:Math.ceil(Math.max(b.scrollHeight,b.getBoundingClientRect().height)+m)},'*');};
+  let q=0;const soon=()=>{if(!q)q=requestAnimationFrame(()=>{q=0;report();});};
+  addEventListener('load',()=>{report();new ResizeObserver(soon).observe(document.body);new MutationObserver(soon).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class','hidden','height','width']});});
   addEventListener('error',e=>parent.postMessage({type:'tutor:html-error',message:String(e.message||'Visual failed')},'*'));
 })();</script>`;
 
@@ -73,10 +75,13 @@ export const MATH_BRIDGE = String.raw`<link rel="stylesheet" href="mylecture://a
   const normalizeLatex=${normalizeLatex.toString()};
   const RE=/\$\$([^$]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^$\n]+?)\$/g;
   const isMath=${isMathExpression.toString()};
-  const skip=(n)=>n.parentElement&&n.parentElement.closest('script,style,textarea,code,pre,.katex,[data-no-math]');
+  const isMathExpression=isMath;
+  ${svgMathScript()}
+  const skip=(n)=>n.parentElement&&n.parentElement.closest('script,style,textarea,code,pre,svg,.katex,[data-no-math]');
   let busy=false;
   const render=()=>{
     if(busy||!window.katex||!document.body)return;busy=true;
+    for(const svg of document.querySelectorAll('svg')) mathifySvg(svg);
     const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);const todo=[];
     for(let n;(n=w.nextNode());)if(/\$|\\\(|\\\[/.test(n.nodeValue)&&!skip(n))todo.push(n);
     for(const n of todo){

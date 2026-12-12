@@ -1,6 +1,7 @@
 // Video themes: a sample-slide preview of a theme's look, and the theme
 // manager where users edit any theme (built-in ones can be reset) or add their own.
 import { h, icon, toast, modal, confirmBox } from "./ui.js";
+import { FEATURES } from "./features.js";
 
 const FONTS = ["Lato", "Roboto", "Inter", "Helvetica Neue", "Arial", "Open Sans", "Montserrat", "Poppins", "Georgia",
   "Playfair Display", "Merriweather", "Times New Roman", "JetBrains Mono", "Fira Code", "Consolas", "Architects Daughter", "Caveat", "Comic Neue"];
@@ -88,12 +89,14 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Opens the manager. selected: theme id to open on. onChange(themes) runs after
 // any save or delete; onUse(id) when the user picks "Use for new videos".
-export async function openThemeManager({ selected, onChange, onUse } = {}) {
+export async function openThemeManager({ selected, onChange, onUse, start } = {}) {
   let themes = (await window.ml.themes.list()).filter((t) => t.id !== "auto");
   let current = null; // full theme being edited (unsaved edits live in draft)
   let draft = null;
 
-  const list = h("div", { class: "tm-list", role: "listbox", "aria-label": "Themes" });
+  // Two views: a grid of theme thumbnails, and the editor for one theme.
+  const list = h("div", { class: "tm-grid", role: "list", "aria-label": "Themes" });
+  let inUse = selected;
   const bigPreview = h("div", { class: "tm-preview" });
   const note = h("p", { class: "tm-note muted small" });
   const nameIn = h("input", { class: "input", maxlength: "60", "aria-label": "Theme name", placeholder: "Theme name" });
@@ -107,6 +110,8 @@ export async function openThemeManager({ selected, onChange, onUse } = {}) {
   const resetBtn = h("button", { class: "btn sm", onclick: () => removeCurrent() });
   const dupBtn = h("button", { class: "btn sm", title: "Copy this theme into a new one of your own", onclick: () => duplicate() }, icon("plus"), "Duplicate");
   const saveBtn = h("button", { class: "btn sm primary", onclick: () => save() }, "Save");
+  const shareBtn = h("button", { class: "btn sm", onclick: () => shareCurrent() });
+  let sharedId = null, fromCommunity = false;
   const useBtn = h("button", { class: "btn sm", title: "Select this theme for new videos", onclick: async () => { if (await save({ quiet: true }) !== false) { onUse?.(current.id); m.close(); } } }, "Use for new videos");
 
   const look = () => ({
@@ -136,27 +141,79 @@ export async function openThemeManager({ selected, onChange, onUse } = {}) {
     resetBtn.replaceChildren(current?.builtin ? icon("refresh") : icon("trash"), current?.builtin ? "Reset to original" : "Delete");
     resetBtn.classList.toggle("danger", !current?.builtin);
     dupBtn.style.display = current?.isNew ? "none" : "";
+    // Your own themes (and edited built-ins) can be shared with the community.
+    const shareable = FEATURES.communityThemes && current && !current.isNew && !(current.builtin && !current.edited) && !fromCommunity;
+    shareBtn.style.display = shareable ? "" : "none";
+    shareBtn.replaceChildren(icon("share"), sharedId ? "Shared · Stop sharing" : "Share to community");
+    shareBtn.title = sharedId ? "Remove this theme from the community themes" : "Let other MyLecture users find and use this theme";
+  }
+  async function refreshShared() {
+    if (!FEATURES.communityThemes) return;
+    const id = current?.id;
+    sharedId = null; fromCommunity = false;
+    if (id && !current.isNew) { try { const st = await window.ml.themes.market.status(id); if (current?.id === id) { sharedId = st.shared; fromCommunity = st.installed; } } catch {} }
+    paintButtons();
+  }
+  async function shareCurrent() {
+    if (!FEATURES.communityThemes) return;
+    if (dirty() && (await save({ quiet: true })) === false) return;
+    const id = current.id;
+    try {
+      if (sharedId) {
+        if (!(await confirmBox("Stop sharing?", `“${current.name}” will be removed from the community themes. People who already installed it keep their copy.`, "Stop sharing"))) return;
+        await window.ml.themes.market.unshare(id);
+        toast(`“${current.name}” is no longer shared.`);
+      } else {
+        const { author } = await window.ml.themes.market.status(id).catch(() => ({ author: "" }));
+        const name = await askAuthor(current.name, author);
+        if (name === null) return;
+        await window.ml.themes.market.share(id, name);
+        toast(`“${current.name}” is now in the community themes.`);
+      }
+    } catch (e) { toast(errText(e), { kind: "bad" }); }
+    await refreshShared();
+    void community?.reload();
   }
   function paintList() {
     list.replaceChildren(...themes.map((t) => {
-      const active = current && t.id === current.id;
+      const using = t.id === inUse;
       const demo = themeDemo(t, { compact: true });
-      return h("button", { class: "tm-item" + (active ? " active" : ""), role: "option", "aria-selected": String(!!active), title: t.description || t.name, onclick: () => select(t.id),
+      const edit = h("button", { class: "btn sm tm-card-edit", title: `Edit “${t.name}”`, onclick: (e) => { e.stopPropagation(); select(t.id); } }, icon("edit"), "Edit");
+      // The thumbnail moves while the mouse is over it.
+      return h("div", { class: "tm-card" + (using ? " in-use" : ""), role: "listitem", tabindex: "0", title: t.description || t.name,
+        onclick: () => use(t.id), onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); use(t.id); } },
         onmouseenter: () => demo.play(), onmouseleave: () => demo.stop(), onfocus: () => demo.play(), onblur: () => demo.stop() },
-        demo,
-        h("span", { class: "tm-item-name" }, t.name),
-        h("span", { class: "tm-item-kind" }, t.builtin ? (t.edited ? "Edited" : "Built-in") : "Yours"));
-    }), h("button", { class: "tm-item tm-new", onclick: () => create() }, h("span", { class: "tm-new-plus" }, icon("plus")), h("span", { class: "tm-item-name" }, "New theme")));
+        h("div", { class: "tm-thumb" }, demo, using ? h("span", { class: "tm-inuse" }, icon("check"), "In use") : null, edit),
+        h("div", { class: "tm-card-meta" },
+          h("span", { class: "tm-item-name" }, t.name),
+          h("span", { class: "tm-item-kind" }, t.builtin ? (t.edited ? "Edited" : "Built-in") : "Yours")));
+    }));
+  }
+  function use(id) {
+    inUse = id;
+    onUse?.(id);
+    m.close();
+  }
+  function showGrid() {
+    current = null; draft = null;
+    gridView.hidden = false; editorView.hidden = true;
+    paintList();
+  }
+  async function back() {
+    if (!(await leave())) return;
+    showGrid();
   }
   function load(t) {
+    gridView.hidden = true; editorView.hidden = false;
     current = t; draft = clone(t);
     nameIn.value = t.name; descIn.value = t.description || ""; fontIn.value = t.look.font; instructions.value = t.instructions;
     colors.background.value = t.look.background; colors.text.value = t.look.text; colors.muted.value = t.look.muted;
     t.look.accents.forEach((c, i) => { colors[`accent${i}`].value = c; });
-    paintPreview(); paintList(); paintButtons();
+    advanced.open = !!t.isNew;
+    paintPreview(); paintButtons(); void refreshShared();
   }
   async function leave() {
-    if (!dirty()) return true;
+    if (!current || !dirty()) return true;
     return confirmBox("Discard changes?", `Your changes to “${current.name || "this theme"}” are not saved.`, "Discard");
   }
   async function select(id) {
@@ -164,11 +221,21 @@ export async function openThemeManager({ selected, onChange, onUse } = {}) {
     if (!(await leave())) return;
     try { load(await window.ml.themes.get(id)); } catch (e) { toast(String(e.message || e), { kind: "bad" }); }
   }
-  async function create(from) {
-    if (!(await leave())) return;
+  async function create(from, { keepName = false } = {}) {
+    if (!(await leave())) return false;
     const base = from || { name: "", description: "", look: BLANK_LOOK, instructions: NEW_INSTRUCTIONS };
-    load({ ...clone(base), id: undefined, name: from ? `${from.name} copy` : "", builtin: false, edited: false, isNew: true });
+    load({ ...clone(base), id: undefined, name: from ? (keepName ? from.name : `${from.name} copy`) : "", builtin: false, edited: false, isNew: true });
     nameIn.focus();
+    return true;
+  }
+  function cloneFromVideo() {
+    openCloneDialog({ onDone: async (draft) => {
+      const { sources, ...theme } = draft;
+      const unheard = sources?.some((x) => x.unheard);
+      if (await create(theme, { keepName: true })) toast(unheard
+        ? "Theme drafted from the video's pictures. Speech recognition isn't set up yet, so the narration style is a best guess. Review it, then Save."
+        : "Theme drafted from your video. Check the preview, edit anything, then Save.");
+    } });
   }
   async function duplicate() {
     const src = { ...read(), name: nameIn.value.trim() || current.name };
@@ -179,6 +246,7 @@ export async function openThemeManager({ selected, onChange, onUse } = {}) {
   async function refresh() {
     themes = (await window.ml.themes.list()).filter((t) => t.id !== "auto");
     onChange?.(themes);
+    paintList();
   }
   async function save({ quiet = false } = {}) {
     if (!dirty() && !current.isNew) return true;
@@ -200,7 +268,7 @@ export async function openThemeManager({ selected, onChange, onUse } = {}) {
       const r = await window.ml.themes.remove(current.id);
       await refresh();
       draft = clone(read()); // nothing left to discard
-      load(r.restored || (await window.ml.themes.get(themes[0].id)));
+      if (r.restored) load(r.restored); else showGrid();
     } catch (e) { toast(String(e.message || e), { kind: "bad" }); }
   }
 
@@ -209,6 +277,10 @@ export async function openThemeManager({ selected, onChange, onUse } = {}) {
   }
 
   const colorGrid = h("div", { class: "tm-colors" }, colorKeys.map(([k, label]) => h("label", { class: "tm-color" }, colors[k], h("span", {}, label))));
+  const advanced = h("details", { class: "tm-advanced" },
+    h("summary", {}, "Advanced: instructions for the video agent"),
+    h("label", { class: "tm-field" }, instructions,
+      h("span", { class: "muted small" }, "Layout, text sizes, mood, animation style, narration, anything the videos should follow. The colors and font above are added automatically.")));
   const editor = h("div", { class: "tm-editor" },
     h("div", { class: "tm-editor-head" }, nameIn, badge),
     bigPreview,
@@ -216,19 +288,189 @@ export async function openThemeManager({ selected, onChange, onUse } = {}) {
     h("div", { class: "tm-field" }, h("span", { class: "tm-label" }, "Colors"), colorGrid),
     h("label", { class: "tm-field" }, h("span", { class: "tm-label" }, "Font"), fontIn, fontList),
     h("label", { class: "tm-field" }, h("span", { class: "tm-label" }, "Description"), descIn),
-    h("label", { class: "tm-field" }, h("span", { class: "tm-label" }, "Instructions for the video agent"), instructions,
-      h("span", { class: "muted small" }, "Layout, text sizes, mood, animation style, anything the videos should follow. The colors and font above are added automatically.")),
-    h("div", { class: "tm-actions" }, resetBtn, dupBtn, h("div", { class: "grow" }), useBtn, saveBtn));
+    advanced,
+    h("div", { class: "tm-actions" }, resetBtn, dupBtn, shareBtn, h("div", { class: "grow" }), useBtn, saveBtn));
 
+  const tools = h("div", { class: "tm-tool-btns" },
+    h("button", { class: "btn sm", title: "Start a new theme from scratch", onclick: () => create() }, icon("plus"), "New theme"),
+    h("button", { class: "btn sm", title: "Make a theme that looks and sounds like a video you like", onclick: () => cloneFromVideo() }, icon("film"), "Clone from a video"),
+    FEATURES.communityThemes ? h("button", { class: "btn sm", title: "Browse themes shared by other MyLecture users", onclick: () => community.el.scrollIntoView({ block: "start", behavior: "smooth" }) }, icon("sparkles"), "Community themes") : null);
+  const community = FEATURES.communityThemes ? communityThemes({ onInstalled: () => refresh() }) : null;
+  const gridView = h("div", { class: "tm-gridview" }, h("div", { class: "tm-tools" }, tools, h("span", { class: "muted small tm-hint" }, "Hover to play a theme · click to use it for new videos")),
+    h("div", { class: "tm-all" }, h("h3", {}, "Your themes"), list, community?.el));
+  const editorView = h("div", { class: "tm-editorview", hidden: true }, h("button", { class: "btn ghost sm tm-back", onclick: () => back() }, icon("up"), "All themes"), editor);
   const m = modal({
     title: "Themes",
     width: "min(1040px, 94vw)",
-    body: h("div", { class: "tm" }, list, editor),
+    body: h("div", { class: "tm" }, gridView, editorView),
     actions: [{ label: "Done" }],
     // Ask before closing with unsaved edits (Escape, backdrop, or Done).
     beforeClose: leave,
+    onClose: () => offChanges?.(),
   });
-  const startId = themes.some((t) => t.id === selected) ? selected : themes[0]?.id;
-  if (startId) load(await window.ml.themes.get(startId));
+  const offChanges = window.ml.appTools?.onChanged(event => { if (event.kind === "themes") void refresh(); });
+  showGrid();
+  if (start === "new") create();
+  else if (start === "clone") cloneFromVideo();
+  else if (start === "community") community?.el.scrollIntoView({ block: "start" });
   return m;
+}
+
+const fmtSize = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
+
+// Clone a theme: paste a link (Instagram, TikTok, YouTube, Facebook…) and/or
+// attach videos, say what you want, and the connected AI agent studies the
+// video and drafts a theme. onDone(draft) gets the unsaved draft.
+const LINK = /https?:\/\/[^\s<>"'()]+/gi;
+const linksIn = (text) => [...new Set((String(text).match(LINK) || []).map((l) => l.replace(/[.,;:!?]+$/, "")))];
+const shortLink = (l) => { try { const u = new URL(l); return (u.hostname.replace(/^www\.|^m\./, "") + u.pathname).slice(0, 48); } catch { return l.slice(0, 48); } };
+
+export function openCloneDialog({ onDone } = {}) {
+  let files = [], running = false;
+  const prompt = h("textarea", { class: "textarea tc-prompt", rows: "4", maxlength: "2000",
+    placeholder: "Paste a video link (Instagram, TikTok, YouTube, Facebook…) and say what you want.\nFor example: “Clone this style, but with a white background.”",
+    oninput: () => paint(), onkeydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) go(); } });
+  const chips = h("div", { class: "tc-files" });
+  const log = h("div", { class: "tc-log", role: "status", "aria-live": "polite" });
+  const attach = h("button", { class: "btn sm", title: "Attach a video file from your computer", onclick: async () => {
+    let picked = [];
+    try { picked = await window.ml.themes.pickVideos(); }
+    catch (e) { say(errText(e), true); return; }
+    for (const f of picked) if (!files.some((x) => x.path === f.path)) files.push(f);
+    paint();
+  } }, icon("plus"), "Attach video");
+  const goBtn = h("button", { class: "btn primary", onclick: () => go() }, icon("sparkles"), "Clone theme");
+  const cancelBtn = h("button", { class: "btn", onclick: () => m.close() }, "Cancel");
+  const lines = [];
+  function say(text, bad = false) {
+    if (lines[lines.length - 1]?.text === text) return;
+    lines.push({ text, bad });
+    log.replaceChildren(...lines.slice(-6).map((l, i, arr) => h("div", { class: "tc-line" + (l.bad ? " tc-error" : "") + (i === arr.length - 1 && running && !l.bad ? " now" : "") },
+      i === arr.length - 1 && running && !l.bad ? h("span", { class: "spinner" }) : h("span", { class: "tc-dot" }), l.text)));
+  }
+  const off = window.ml.themes.onCloneProgress?.((p) => { if (running && p?.message) say(p.message); });
+  const sources = () => [...linksIn(prompt.value).map((l) => ({ link: l })), ...files.map((f) => ({ file: f }))];
+  function paint() {
+    const all = sources();
+    chips.replaceChildren(...all.map((s, i) => h("div", { class: "tc-file" + (i >= 2 ? " over" : "") },
+      icon(s.link ? "share" : "film"),
+      h("span", { class: "grow tc-name", title: s.link || s.file.path }, s.link ? shortLink(s.link) : s.file.name),
+      s.file ? h("span", { class: "muted small" }, fmtSize(s.file.size)) : h("span", { class: "muted small" }, "link"),
+      s.file ? h("button", { class: "btn ghost sm icon", title: "Remove", disabled: running, onclick: () => { files = files.filter((x) => x !== s.file); paint(); } }, icon("x")) : null)));
+    const tooMany = all.length > 2;
+    goBtn.disabled = running || !all.length || tooMany;
+    goBtn.lastChild.textContent = running ? "Cloning…" : "Clone theme";
+    attach.disabled = running || all.length >= 2;
+    prompt.disabled = running;
+    hint.textContent = tooMany ? "Use one or two videos at most." : !all.length ? "Paste a link or attach a video to start." : "";
+  }
+  const hint = h("span", { class: "muted small" });
+  async function go() {
+    const all = sources();
+    if (running || !all.length || all.length > 2) return;
+    running = true; lines.length = 0; paint();
+    say("Starting…");
+    try {
+      const draft = await window.ml.themes.clone({ files: files.map((f) => f.path), links: linksIn(prompt.value), request: prompt.value.replace(LINK, " ").replace(/\s+/g, " ").trim() });
+      running = false;
+      off?.();
+      m.close();
+      onDone?.(draft);
+    } catch (e) {
+      running = false;
+      const msg = errText(e);
+      say(/cancel/i.test(msg) ? "Stopped." : msg, !/cancel/i.test(msg));
+      paint();
+    }
+  }
+  const body = h("div", { class: "tc" },
+    h("p", {}, "The AI agent watches the video, listens to its narration and drafts a theme with the same look, narration style and way of telling the content. You can edit it before saving."),
+    prompt,
+    h("div", { class: "tc-pick" }, attach, hint),
+    chips,
+    h("p", { class: "muted small tc-hint" }, "Uses the AI selected in Settings: one agent studies your reference and follows your prompt. If a link needs a sign-in or can't be downloaded, attach the saved video instead."),
+    log,
+    h("div", { class: "tc-actions" }, h("div", { class: "grow" }), cancelBtn, goBtn));
+  const m = modal({
+    title: "Clone a theme from a video",
+    width: "min(640px, 94vw)",
+    body,
+    actions: [],
+    onClose: () => { off?.(); if (running) window.ml.themes.cancelClone(); },
+  });
+  m.el.querySelector(".modal-foot")?.remove();
+  paint();
+  setTimeout(() => prompt.focus(), 40);
+  return m;
+}
+
+const errText = (e) => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+
+// Asks for the name shown as the theme's author. -> name ("" for anonymous), or null if cancelled.
+function askAuthor(themeName, author = "") {
+  return new Promise((resolve) => {
+    let result = null;
+    const input = h("input", { class: "input", maxlength: "40", placeholder: "Your name or handle (optional)", value: author });
+    modal({
+      title: "Share to community themes",
+      width: "min(520px, 94vw)",
+      body: h("div", { class: "tc" },
+        h("p", {}, `“${themeName}” will be public: anyone using MyLecture can see it, install it and make videos with it. You can stop sharing any time.`),
+        h("div", { class: "field" }, h("label", {}, "Shown as"), input),
+        h("p", { class: "muted small" }, "Shared: the theme's name, description, colors, font and instructions. Nothing else from your computer. Don't share themes that copy someone else's brand.")),
+      actions: [{ label: "Cancel" }, { label: "Share", primary: true, run: () => { result = input.value.trim(); } }],
+      onClose: () => resolve(result),
+    });
+  });
+}
+
+// Community themes: what other users shared. onInstalled(savedTheme) after an install.
+function communityThemes({ onInstalled } = {}) {
+  let data = null, sort = "popular", query = "";
+  const grid = h("div", { class: "mk-grid" });
+  const state = h("div", { class: "mk-state" });
+  const search = h("input", { class: "input mk-search", type: "search", placeholder: "Search themes", oninput: () => { query = search.value.trim().toLowerCase(); paint(); } });
+  const sorts = [["popular", "Popular"], ["newest", "New"]];
+  const sortBtns = sorts.map(([k, label]) => h("button", { type: "button", class: k === sort ? "on" : "", onclick: () => { sort = k; sortBtns.forEach((b, i) => b.classList.toggle("on", sorts[i][0] === k)); paint(); } }, label));
+  const installed = new Set();
+  const paint = () => {
+    if (!data) return;
+    const all = data[sort] || [];
+    const list = all.filter((t) => !query || `${t.name} ${t.description} ${t.author}`.toLowerCase().includes(query));
+    state.textContent = !all.length ? "No community themes yet. Be the first: open one of your themes and press “Share to community”." : !list.length ? "No themes match your search." : "";
+    grid.replaceChildren(...list.map((t) => {
+      const btn = h("button", { class: "btn sm primary", disabled: installed.has(t.id), onclick: async () => {
+        btn.disabled = true; btn.textContent = "Installing…";
+        try {
+          const saved = await window.ml.themes.market.install(t.id);
+          installed.add(t.id);
+          btn.textContent = "Installed ✓";
+          toast(`Installed “${saved.name}”. It's in your themes now.`);
+          await onInstalled?.(saved);
+        } catch (e) { btn.disabled = false; btn.textContent = "Install"; toast(errText(e), { kind: "bad" }); }
+      } }, installed.has(t.id) ? "Installed ✓" : "Install");
+      const report = h("button", { class: "btn ghost sm mk-report", title: "Report this theme (spam, offensive, or copies a brand)", onclick: async () => {
+        if (!(await confirmBox("Report this theme?", `Report “${t.name}” to the MyLecture team as spam, offensive, or copying a brand? Themes reported by several people are hidden until reviewed.`, "Report"))) return;
+        try { await window.ml.themes.market.report(t.id); toast("Thanks, the theme was reported."); report.disabled = true; }
+        catch (e) { toast(errText(e), { kind: "bad" }); }
+      } }, "Report");
+      return h("div", { class: "mk-card" },
+        themePreview(t.look, { compact: true }),
+        h("div", { class: "mk-meta" },
+          h("div", { class: "mk-name", title: t.name }, t.name),
+          h("div", { class: "mk-by muted small" }, `${t.author ? `by ${t.author} · ` : ""}${t.installs} install${t.installs === 1 ? "" : "s"}`),
+          t.description ? h("div", { class: "mk-desc small", title: t.description }, t.description) : null),
+        h("div", { class: "mk-actions" }, report, h("div", { class: "grow" }), btn));
+    }));
+  };
+  const load = async () => {
+    state.replaceChildren(h("span", { class: "spinner" }), "Loading community themes…");
+    try { data = await window.ml.themes.market.list(); paint(); }
+    catch (e) { state.replaceChildren(h("span", { class: "tc-error" }, errText(e)), " ", h("button", { class: "btn sm", onclick: load }, "Try again")); }
+  };
+  const el = h("section", { class: "mk tm-community", "aria-label": "Community themes" },
+    h("h3", {}, "Community themes"),
+    h("div", { class: "mk-bar" }, search, h("div", { class: "seg" }, ...sortBtns)), state, grid);
+  void load();
+  return { el, reload: load };
 }

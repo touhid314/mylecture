@@ -46,3 +46,13 @@ test("earlier versions of a rewritten visual are not resent in the history", () 
   assert.equal(out[1], map); // a map rewrite can keep the old contents
   assert.equal(out[3], big(2));
 });
+
+test("each turn tells the tutor the visible board size so visuals fit without scrolling", async () => {
+  const { buildTurn, boardContext } = await import("../electron/tutor/prompt.js");
+  const turn = buildTurn({ topic: "t", task: { kind: "continue" }, board: { width: 1180, height: 640 } });
+  assert.match(turn, /1180px wide and 640px tall/);
+  assert.match(turn, /about 512px tall/);
+  assert.equal(boardContext(null), "");
+  assert.equal(boardContext({ width: "x", height: 5 }), "");
+  assert.doesNotMatch(buildTurn({ topic: "t", task: { kind: "continue" } }), /STUDENT'S SCREEN/);
+});

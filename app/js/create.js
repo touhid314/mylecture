@@ -8,6 +8,8 @@ import { markdownEl, renderInline, onFileLink } from "./markdown.js";
 import { connectPanel, anyConnected } from "./connect.js";
 import { h, icon, fmtTime, fmtDate, toast, modal, popMenu, confirmBox, bus } from "./ui.js";
 import { Player } from "./player.js";
+import { OUTRO_SECONDS, hasOutro } from "../shared/branding.js";
+const OUTRO_MIN_PX = 84;
 import { UsagePanel } from "./usage.js";
 import { ModelPicker } from "./model-picker.js";
 import { AttachmentPicker, attachmentNames } from "./attachments.js";
@@ -49,6 +51,7 @@ export class CreateView {
     window.ml.ide.onProgress((p) => this._onProgress(p));
     window.ml.gen.onEvent((ev) => this._onGen(ev));
     bus.on("settings-changed", (settings) => this._syncSettingsSelects(settings));
+    bus.on("themes-changed", themes => this._themeOptions(themes));
     bus.on("voices-changed", () => { this._voiceCatalog = null; this._refreshVoiceOptions(); });
     this._artifactPoll = setInterval(() => {
       if (this.job?.projectId && this.project?.lecture.id === this.job.projectId) this._refreshArtifacts();
@@ -148,7 +151,7 @@ export class CreateView {
       if (!this._tlTotal) return;
       const x = e.clientX - this.timelineContent.getBoundingClientRect().left;
       this.showPreview("lecture");
-      this.player.seek(Math.max(0, Math.min(this._tlTotal, x / this._secWidth)));
+      this.player.seek(Math.max(0, Math.min(this._tlTotal, this._xToT(x))));
       this._playhead(this.player.t);
     };
     for (const target of [this.ruler, this.playheadEl]) {
@@ -180,11 +183,14 @@ export class CreateView {
       this.lenInput.value = v || "1:00";
       const i = LENGTH_PRESETS.indexOf(this.lenInput.value);
       if (i >= 0) this.lenRange.value = String(i);
+      const [minutes, seconds] = this.lenInput.value.split(":").map(Number);
+      this._saveAgentSettings({ videoLength: minutes * 60 + seconds });
     } });
     this.lenRange = h("input", { type: "range", min: "0", max: String(LENGTH_PRESETS.length - 1), step: "1", value: String(LENGTH_PRESETS.indexOf("1:00")), class: "ide-range", "aria-label": "Target video length", "aria-valuetext": "1:00", oninput: () => {
       this.lenInput.value = LENGTH_PRESETS[+this.lenRange.value];
       this.lenRange.setAttribute("aria-valuetext", this.lenInput.value);
     } });
+    this.lenRange.onchange = () => this.lenInput.dispatchEvent(new Event("change"));
     this.arSelect = h("select", { class: "select sm", "aria-label": "Video aspect", title: "Aspect ratio", onchange: e => { this._fit(); this._saveAgentSettings({ aspect: e.target.value }); } }, [["16:9", "Landscape"], ["9:16", "Portrait"], ["1:1", "Square"]].map(([v, label]) => h("option", { value: v, title: label }, v)));
     const styles = this.state.info?.styles || { themes: [], teachingStyles: [] };
     this.themeSelect = h("select", { class: "select sm", "aria-label": "Video theme", title: "Visual theme", hidden: true, onchange: e => {
@@ -198,7 +204,7 @@ export class CreateView {
     this._themeOptions(styles.themes);
     this.teachSelect = h("select", { class: "select sm", "aria-label": "Teaching style", title: "Teaching style", onchange: e => this._saveAgentSettings({ lgTeachingStyle: e.target.value }) }, styles.teachingStyles.map((o) => h("option", { value: o.id, title: o.description }, o.name)));
     this._syncSettingsSelects();
-    this.input = h("textarea", { class: "ide-input", rows: 2, "aria-label": "Message the Video Agent", placeholder: "What video do you want to make? What do you want to teach?" });
+    this.input = h("textarea", { class: "ide-input", rows: 2, "aria-label": "Message the Video Agent", placeholder: "Describe your video…" });
     this.attachments = new AttachmentPicker(this.input);
     this.input.addEventListener("input", () => {
       this._syncSendStop();
@@ -303,8 +309,13 @@ export class CreateView {
         onclick: () => { menu.remove(); this.themeSelect.value = opt.value; this.themeSelect.dispatchEvent(new Event("change")); } }, opt.textContent);
       menu.append(row);
     }
-    menu.append(h("hr"), h("button", { class: "theme-pick", role: "menuitem", onmouseenter: () => { peek.hidden = true; shown = null; },
-      onclick: () => { menu.remove(); this.manageThemes(this.themeSelect.value); } }, icon("edit"), "Edit themes…"));
+    const action = (ico, label, start, title) => h("button", { class: "theme-pick", role: "menuitem", title, onmouseenter: () => { peek.hidden = true; shown = null; },
+      onclick: () => { menu.remove(); this.manageThemes(this.themeSelect.value, start); } }, icon(ico), label);
+    menu.append(...[h("hr"),
+      action("plus", "New theme…", "new", "Start a new theme from scratch"),
+      action("film", "Clone from a video…", "clone", "Paste a link or attach a video; the AI agent makes a theme like it"),
+      FEATURES.communityThemes ? action("sparkles", "Community themes…", "community", "Browse and install themes shared by other MyLecture users") : null,
+      action("edit", "Edit themes…", undefined, "See all themes, edit them or make your own")].filter(Boolean));
     // The peek goes when the menu does (pick, Escape, click away, or another menu).
     const gone = new MutationObserver(() => { if (!menu.isConnected) { peek.remove(); gone.disconnect(); } });
     gone.observe(document.body, { childList: true });
@@ -318,10 +329,10 @@ export class CreateView {
     return menu;
   }
 
-  async manageThemes(selected = this.themeSelect.value) {
+  async manageThemes(selected = this.themeSelect.value, start) {
     try {
       await openThemeManager({
-        selected,
+        selected, start,
         onChange: (themes) => {
           this._themeOptions([{ id: "auto", name: "Auto", description: "No preset — the agent decides" }, ...themes]);
           // A deleted theme falls back to Auto in the menu; keep the setting in step.
@@ -336,6 +347,13 @@ export class CreateView {
     if (s.lgTheme) this.themeSelect.value = s.lgTheme;
     this._syncThemeButton();
     if (s.lgTeachingStyle) this.teachSelect.value = s.lgTeachingStyle;
+    if (s.aspect) this.arSelect.value = s.aspect;
+    if (s.videoLength != null) {
+      const seconds = Math.round(s.videoLength);
+      this.lenInput.value = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+      const index = LENGTH_PRESETS.indexOf(this.lenInput.value);
+      if (index >= 0) this.lenRange.value = String(index);
+    }
     if (this.voiceSelect) this._refreshVoiceOptions();
   }
 
@@ -389,7 +407,7 @@ export class CreateView {
     if (speed) {
       const current = Number(this.state.settings.voiceSpeed) || 1;
       const label = h("span", { class: "voice-speed-value" }, `${current.toFixed(2)}×`);
-      const slider = h("input", { type: "range", class: "ide-range voice-speed-range", min: "0.7", max: "1.4", step: "0.05", value: String(current), "aria-label": "Narration speed", "aria-valuetext": `${current.toFixed(2)} times` });
+      const slider = h("input", { type: "range", class: "ide-range voice-speed-range", min: "0.5", max: "2", step: "any", value: String(current), "aria-label": "Narration speed", "aria-valuetext": `${current.toFixed(2)} times` });
       slider.oninput = () => {
         label.textContent = `${Number(slider.value).toFixed(2)}×`;
         slider.setAttribute("aria-valuetext", `${Number(slider.value).toFixed(2)} times`);
@@ -583,6 +601,7 @@ export class CreateView {
     this.player.setLecture(lec);
     this.player.setConfig({ aspect: lec.aspect || "16:9", theme: lec.theme });
     this.player.endLive();
+    this.player.setOutro(hasOutro(lec) ? OUTRO_SECONDS : 0);
     this._fit();
   }
 
@@ -671,7 +690,7 @@ export class CreateView {
     this.agentStatus.className = "agent-status" + (busy ? " working" : "");
     const sc = lec?.scenes?.[this.sceneIndex];
     this.modeNote.textContent = lec?.narrationPending ? "Narration is incomplete. Ask the AI to finish this video." : lec && !this.liveJob && sc ? `Viewing scene ${this.sceneIndex + 1}` : "";
-    this.input.placeholder = lec && !this.liveJob ? "Ask for a change, ask about this video, or start something new…" : "What video do you want to make? What do you want to teach?";
+    this.input.placeholder = lec && !this.liveJob ? "Ask for a change…" : "Describe your video…";
     if (this.preview === "lecture") this.curFile.textContent = sc ? `${sc.file} · ${sc.title || ""}` : lec ? "No scenes yet" : "No file selected";
   }
 
@@ -744,6 +763,7 @@ export class CreateView {
     const scenes = this.project?.lecture?.scenes?.filter(Boolean) || [];
     if (!scenes.length) {
       this._tlTotal = 0;
+      this._tlOutro = 0;
       this.timeline.replaceChildren(h("div", { class: "small faint", style: { padding: "8px 2px" } }, "No scenes detected."));
       this.ruler.replaceChildren();
       this.playheadEl.style.display = "none";
@@ -754,10 +774,17 @@ export class CreateView {
     }
     this.playheadEl.style.display = "";
     const tl = TL.build(scenes);
-    const total = tl.total || 1;
+    // The MyLecture outro shows as the last scene once the video is written.
+    const outro = this.liveJob ? 0 : this.player.outro;
+    const total = tl.total + outro || 1;
     this._tlTotal = total;
-    this._secWidth = Math.max(3, ((this.timelineScroll.clientWidth || 600) - 24) / total);
-    this.timelineContent.style.width = total * this._secWidth + "px";
+    this._secWidth = Math.max(3, ((this.timelineScroll.clientWidth || 600) - 24 - (outro ? OUTRO_MIN_PX : 0)) / (tl.total || 1));
+    // Room for a readable outro block even on long videos.
+    const outroPx = outro ? Math.max(OUTRO_MIN_PX, outro * this._secWidth) : 0;
+    this._tlScenes = tl.total;
+    this._tlOutro = outro;
+    this._outroPx = outroPx;
+    this.timelineContent.style.width = tl.total * this._secWidth + outroPx + "px";
     this.ruler.setAttribute("aria-valuemax", String(total));
     this.timeline.replaceChildren(
       ...scenes.map((sc, i) => {
@@ -773,18 +800,59 @@ export class CreateView {
           h("b", {}, `Scene ${i + 1}`),
         );
       }),
+      ...(outro ? [this._outroBlock(tl.total, outro, outroPx)] : []),
     );
     const step = total > 900 ? 60 : total > 300 ? 30 : total > 120 ? 10 : 5;
     const marks = [];
-    for (let t = 0; t <= total; t += step) marks.push(h("i", { class: "ide-ruler-tick major", style: { left: t * this._secWidth + "px" } }, h("span", {}, fmtTime(t))));
+    for (let t = 0; t <= total; t += step) marks.push(h("i", { class: "ide-ruler-tick major", style: { left: this._tToX(t) + "px" } }, h("span", {}, fmtTime(t))));
     this.ruler.replaceChildren(...marks);
     this._playhead(this.player.t);
+  }
+
+  // Timeline position <-> time; the outro block may be wider than its seconds.
+  _tToX(t) {
+    const end = this._tlScenes ?? this._tlTotal;
+    if (!this._tlOutro || t <= end) return t * this._secWidth;
+    return end * this._secWidth + ((t - end) / this._tlOutro) * this._outroPx;
+  }
+  _xToT(x) {
+    const end = this._tlScenes ?? this._tlTotal, edge = end * this._secWidth;
+    if (!this._tlOutro || x <= edge) return x / this._secWidth;
+    return end + ((x - edge) / this._outroPx) * this._tlOutro;
+  }
+
+  _outroBlock(start, dur, px) {
+    const del = h("span", { class: "ide-outro-del", role: "button", tabindex: "0", title: "Delete the MyLecture outro from this video", "aria-label": "Delete outro",
+      onclick: (e) => { e.stopPropagation(); this.setOutro(false); },
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); this.setOutro(false); } } }, icon("x"));
+    return h("button", {
+      class: "ide-scene ide-outro",
+      style: { left: start * this._secWidth + "px", width: Math.max(1, px - 2) + "px" },
+      title: "MyLecture outro (added at the end of the video)",
+      // Halfway in: at its first frame the outro is still fading in.
+      onclick: () => this.player.seek(start + dur / 2),
+    }, h("b", {}, "Outro"), h("span", {}, "MyLecture"), del);
+  }
+
+  // Delete (or bring back) the outro for this video; the choice is saved with it.
+  async setOutro(on) {
+    const lec = this.project?.lecture;
+    if (!lec) return;
+    try {
+      await window.ml.ide.setOutro(lec.id, on);
+    } catch (e) {
+      return toast(friendly(e));
+    }
+    lec.outro = !!on;
+    this.player.setOutro(on ? OUTRO_SECONDS : 0);
+    this._paintTimeline();
+    toast(on ? "MyLecture outro added back" : "Outro removed from this video");
   }
 
   _playhead(t) {
     if (!this._tlTotal) return;
     const time = Math.max(0, Math.min(t, this._tlTotal));
-    const left = time * this._secWidth;
+    const left = this._tToX(time);
     this.playheadEl.style.left = left + "px";
     this.timecode.textContent = fmtTime(time) + "." + String(Math.floor((time % 1) * 100)).padStart(2, "0");
     this.ruler.setAttribute("aria-valuenow", time.toFixed(2));
@@ -1088,7 +1156,7 @@ export class CreateView {
     this.renderBar.setAttribute("aria-valuenow", String(pct));
   }
   _renderOpts() {
-    return (this._rdo ||= { fps: 30, height: 1080, captions: false, watermark: true, outro: true });
+    return (this._rdo ||= { fps: 30, height: 1080, captions: false, watermark: true });
   }
   _renderOptions(anchor) {
     const o = this._renderOpts();
@@ -1104,7 +1172,7 @@ export class CreateView {
       "-",
       { text: `${o.captions ? "✓ " : ""}Embed captions`, run: () => (o.captions = !o.captions) },
       { text: `${o.watermark ? "✓ " : ""}Made with MyLecture badge`, run: () => (o.watermark = !o.watermark) },
-      { text: `${o.outro ? "✓ " : ""}MyLecture outro`, run: () => (o.outro = !o.outro) },
+      { text: `${hasOutro(this.project?.lecture) ? "✓ " : ""}MyLecture outro`, run: () => this.setOutro(!hasOutro(this.project?.lecture)) },
     ]);
   }
   stopRender() {
@@ -1117,7 +1185,7 @@ export class CreateView {
     const o = this._renderOpts();
     this._renderStopped = false;
     try {
-      const r = await window.ml.ide.render(this.project.lecture.id, { fps: o.fps, height: o.height, captions: o.captions, watermark: o.watermark, outro: o.outro });
+      const r = await window.ml.ide.render(this.project.lecture.id, { fps: o.fps, height: o.height, captions: o.captions, watermark: o.watermark, outro: hasOutro(this.project.lecture) });
       this.project.files = r.files;
       this._paintFiles();
       if (this._renderStopped) return;
@@ -1153,7 +1221,7 @@ export class CreateView {
       else voiceMenu = menu;
     } });
     choose(selected);
-    const speed = h("input", { type: "range", min: "0.7", max: "1.4", step: "0.05", value: String(s.voiceSpeed || 1) });
+    const speed = h("input", { type: "range", min: "0.5", max: "2", step: "any", value: String(s.voiceSpeed || 1) });
     const speedLbl = h("span", { class: "small muted" }, `${Number(speed.value).toFixed(2)}×`);
     speed.oninput = () => { speedLbl.textContent = `${Number(speed.value).toFixed(2)}×`; };
     const row = (label, ...ctl) => h("label", { style: { display: "grid", gridTemplateColumns: "90px 1fr auto", gap: "10px", alignItems: "center", margin: "8px 0" } }, h("span", {}, label), ...ctl);
@@ -1466,3 +1534,4 @@ function workedFor(ms, items) {
 }
 
 // The model a provider uses when none is chosen, and how to name it.
+import { FEATURES } from "./features.js";

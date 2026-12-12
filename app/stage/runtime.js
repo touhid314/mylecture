@@ -614,6 +614,10 @@
     const m = ev.data || {};
     switch (m.type) {
       case "config":
+        if ("outro" in m) {
+          brand = { ...brand, outro: !!m.outro, outroDuration: m.outro ? Number(m.outroDuration || 3) : 0 };
+          if (brand.outro) ensureBrandMarkup();
+        }
         configure(m);
         renderAt(lastT);
         break;

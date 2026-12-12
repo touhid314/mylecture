@@ -26,6 +26,7 @@ export class Player {
     this.ended = false;
     this.dirty = true;
     this.tl = TL.build([]);
+    this.outro = 0; // seconds of MyLecture outro after the last scene
     this.stageReady = false;
     this.queue = [];
     this.listeners = {};
@@ -90,7 +91,7 @@ export class Player {
     let dragging = false;
     const posToT = (e) => {
       const r = this.seekEl.getBoundingClientRect();
-      return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * this.tl.total;
+      return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * this.total;
     };
     this.seekEl.addEventListener("pointerdown", (e) => {
       dragging = true;
@@ -112,7 +113,7 @@ export class Player {
       const m = ev.data || {};
       if (m.type === "stage-ready") {
         this.stageReady = true;
-        this._post({ type: "config", aspect: this.aspect, theme: this.theme, captions: this.captions, showErrors: this.showErrors });
+        this._post({ type: "config", aspect: this.aspect, theme: this.theme, captions: this.captions, showErrors: this.showErrors, outro: this.outro > 0, outroDuration: this.outro });
         for (const q of this.queue) this._post(q);
         this.queue = [];
         this.dirty = true;
@@ -231,7 +232,7 @@ export class Player {
 
   // ---------- transport ----------
   play() {
-    if (this.ended || this.t >= this.tl.total - 0.05) {
+    if (this.ended || this.t >= this.total - 0.05) {
       if (!this.generating) this.t = 0;
     }
     this.ended = false;
@@ -252,7 +253,7 @@ export class Player {
     this.playing ? this.pause() : this.play();
   }
   seek(t) {
-    this.t = Math.max(0, Math.min(t, this.tl.total));
+    this.t = Math.max(0, Math.min(t, this.total));
     this.ended = false;
     this._stopAudio();
     this.lastPosted = -1;
@@ -394,9 +395,16 @@ export class Player {
 
   _step(dt) {
     const tl = this.tl;
-    const total = tl.total;
+    const total = this.total;
     if (!tl.scenes.length) {
       this._setWaiting(true, "Writing first scene…");
+      return;
+    }
+    // The outro after the last scene: silent, on the wall clock.
+    if (this.t >= tl.total - 1e-3 && this.t < total - 1e-3) {
+      if (this.cur) this._stopAudio();
+      this._setWaiting(false);
+      this.t = Math.min(this.t + dt * this.rate, total);
       return;
     }
     if (this.t >= total - 1e-3) {
@@ -476,12 +484,12 @@ export class Player {
   }
 
   _renderMarks() {
-    const total = this.tl.total || 1;
+    const total = this.total || 1;
     this.marks.replaceChildren(...this.tl.scenes.slice(1).map((s) => h("i", { style: { left: (100 * s.start) / total + "%" } })));
   }
 
   _ui() {
-    const total = this.tl.total;
+    const total = this.total;
     const p = total ? this.t / total : 0;
     this.fill.style.width = p * 100 + "%";
     this.knob.style.left = p * 100 + "%";
@@ -505,8 +513,18 @@ export class Player {
     const s = this.tl.scenes[si];
     return s ? s.start + (s.beats[bi]?.start ?? 0) : 0;
   }
+  // Video length shown and played: the scenes, then the outro (once writing is done).
   get total() {
-    return this.tl.total;
+    return this.tl.total + (this.tl.scenes.length && !this.generating ? this.outro : 0);
+  }
+  setOutro(seconds) {
+    const next = Math.max(0, Number(seconds) || 0);
+    if (next === this.outro) return;
+    this.outro = next;
+    this._post({ type: "config", outro: next > 0, outroDuration: next });
+    if (this.t > this.total) this.t = this.total;
+    this._renderMarks();
+    this.lastPosted = -1;
   }
 
   destroy() {

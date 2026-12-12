@@ -68,3 +68,4 @@ port.on("message", (e) => {
     pump();
   }
 });
+import '../network-trust.js';

@@ -1,6 +1,11 @@
 import { app, BrowserWindow, ipcMain, protocol, net, shell, dialog, Menu, nativeTheme } from "electron";
+import './network-trust.js';
 import { lecturegenCatalog } from "./lecturegen/run.js";
 import { setUserThemesDir, getTheme, saveTheme, deleteTheme } from "./lecturegen/themes.js";
+import { cloneTheme, CLONE_VIDEO_EXTENSIONS, CLONE_SYSTEM } from "./theme-clone.js";
+import { ensureYtDlp, videoLinks } from "./video-link.js";
+import { downloadWithWatch, watchPython } from "./watch.js";
+import { createMarketClient } from "./market.js";
 import path from "node:path";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -25,6 +30,8 @@ import { TutorService, tutorEngineChoice } from "./tutor/service.js";
 import { SpeechToText } from "./tutor/stt.js";
 import { ImageFinder } from "./tutor/images.js";
 import { exportMp4, exportStandaloneHtml, exportContractBundle, captions, safeName } from "./exporter.js";
+import { createAppAnalytics, createSessionClock } from "./analytics.js";
+import { PRIVACY_AGREEMENT, readPrivacyConsent, writePrivacyConsent } from "./privacy-consent.js";
 import { sendLaunchPing, launchPingSuppressed } from "./telemetry.js";
 import { createUpdater } from "./updater.js";
 import { ComponentManager, COMPONENT_IDS } from "./components.js";
@@ -33,6 +40,11 @@ import { Readable } from "node:stream";
 import { mediaRange, contentType } from "./media-range.js";
 import { exportProject, importProject } from "./project-archive.js";
 import { protectStdout } from "./mcp/stdio-guard.js";
+import { createAppTools } from "./app-tools.js";
+import { startAppToolServer } from "./mcp/app-server.js";
+import { FEATURES } from "../app/js/features.js";
+import { createReviewPrompt, openStoreReview } from "./review-prompt.js";
+import { createStoreUpdater } from "./store-updater.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, "..");
@@ -48,9 +60,11 @@ if (MCP_MODE) {
   app.commandLine.appendSwitch("force-device-scale-factor", "1");
 }
 // MyLecture's server (launch counts + updates): ../mylecture-app-admin/server.
-let serverUrl = "";
+let serverUrl = "", analyticsUrl = "";
 try {
-  serverUrl = JSON.parse(fs.readFileSync(path.join(here, "server-config.json"), "utf8")).url || "";
+  const serverConfig = JSON.parse(fs.readFileSync(path.join(here, "server-config.json"), "utf8"));
+  serverUrl = serverConfig.url || "";
+  analyticsUrl = serverConfig.analyticsUrl || "";
 } catch {}
 const telemetryEndpoint = process.env.MYLECTURE_TELEMETRY_URL ?? serverUrl;
 const updateFeed = process.env.MYLECTURE_UPDATE_URL || (serverUrl && `${serverUrl}/updates`);
@@ -91,9 +105,12 @@ protocol.registerSchemesAsPrivileged([
 
 let win = null;
 let engines, tts, generator, ide, tutor, stt, images;
+let appTools, appToolHost;
+const referenceFolders = new Set();
 const exportJobs = new Map();
 let updater;
 let components;
+const failedGenerationJobs = new Set();
 // --setup-components=claude-code,codex,...: run by the Windows installer for the
 // engines and voices ticked on its "AI engines" page. Shows a progress window,
 // installs them, then exits. No main window, update check or launch ping.
@@ -101,8 +118,22 @@ const SETUP_IDS = (process.argv.find(a => a.startsWith("--setup-components="))?.
   .split(",").filter(id => COMPONENT_IDS.includes(id));
 const SETUP_MODE = process.argv.some(a => a.startsWith("--setup-components="));
 let lastTtsLogState = "", lastTtsLogAt = 0;
+let privacyAccepted = false;
+let reviewPrompt;
+const analytics = createAppAnalytics({ endpoint: process.env.MYLECTURE_ANALYTICS_URL ?? analyticsUrl, version: app.getVersion(), enabled: () => privacyAccepted, suppressed: telemetrySuppressed || MCP_MODE || SETUP_MODE, fetchImpl: (...args) => net.fetch(...args) });
 
 function send(channel, payload) {
+  if (channel === "gen:event") {
+    const name = { started: "create_started", done: "create_completed", error: payload?.aborted ? "create_cancelled" : "create_failed" }[payload?.type];
+    if (payload?.type === "error") failedGenerationJobs.add(payload.jobId);
+    if (name && (payload?.type !== "done" || (!failedGenerationJobs.has(payload.jobId) && payload?.lecture?.status === "ready" && payload?.lecture?.scenes?.length > 0))) void analytics.track(name);
+    if (payload?.type === "done") failedGenerationJobs.delete(payload.jobId);
+  }
+  if (channel === "study:event") {
+    const name = { done: "study_turn_completed", error: "study_turn_failed", aborted: "study_turn_cancelled" }[payload?.type];
+    if (name) void analytics.track(name);
+  }
+  if (channel === "export:progress" && ["done", "error"].includes(payload?.phase)) void analytics.track(payload.phase === "done" ? "export_completed" : payload.aborted ? "export_cancelled" : "export_failed");
   if (channel === "gen:event" && !["activity", "answer", "progress", "script", "beat", "delta"].includes(payload?.type)) {
     log(payload?.type === "error" ? "error" : "info", `generation.${payload?.type || "event"}`, {
       jobId: payload?.jobId, lectureId: payload?.lectureId, index: payload?.index,
@@ -237,10 +268,15 @@ function registerIpc() {
     const started = Date.now();
     log("info", "ipc.start", { operation: name });
     try {
+      if (name === "study:turn") void analytics.track("study_turn_started");
+      if (["ide:render", "export:start"].includes(name)) void analytics.track("export_started");
       const result = await fn(...args);
+      if (name === "ide:render" && result?.file) void analytics.track("export_completed");
       log("info", "ipc.done", { operation: name, durationMs: Date.now() - started });
       return result;
     } catch (error) {
+      if (name === "study:turn") void analytics.track("study_turn_failed");
+      if (name === "ide:render") void analytics.track(error?.aborted || error?.name === "AbortError" ? "export_cancelled" : "export_failed");
       log("error", "ipc.failed", { operation: name, durationMs: Date.now() - started, error });
       throw error;
     }
@@ -253,6 +289,22 @@ function registerIpc() {
     log("error", "renderer." + entry.kind, { message: String(entry.message || "").slice(0, 2000), stack: String(entry.stack || "").slice(0, 4000), line: entry.line });
   });
 
+  h("analytics:screen", screen => analytics.track("screen_view", { screen }));
+  h("feedback:send", (input) => sendFeedback(input));
+  h("feedback:claimReviewPrompt", () => reviewPrompt?.claim() || false);
+  h("feedback:markRated", () => reviewPrompt?.markRated());
+  h("feedback:openStoreReview", async () => {
+    const result = await openStoreReview({
+      storeInstalled: !!process.windowsStore,
+      nativeReview: () => createStoreUpdater({ app, windowHandle: () => {
+        const handle = win?.getNativeWindowHandle();
+        return handle ? (handle.length === 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE())).toString() : '0';
+      } }).review(),
+      openExternal: url => shell.openExternal(url),
+    });
+    if (result.rated) reviewPrompt?.markRated();
+    return result;
+  });
   h("app:info", () => ({ version: app.getVersion(), platform: process.platform, userData: app.getPath("userData"), exportsDir: paths.exports, dev: DEV, styles: lecturegenCatalog()}));
 
   // create tab (local IDE)
@@ -288,8 +340,9 @@ function registerIpc() {
   h("ide:generate", (req) => ide.generate(req, generator));
   h("ide:chat", (req) => ide.chat(req, generator));
   h("ide:stop", () => ide.stop());
-  h("ide:resolve", (id, o) => ide.resolve(id, o));
+  h("ide:resolve", (id, o = {}) => appTools.call("change_project_voice", { projectId: id, ...o }));
   h("ide:render", (id, o) => ide.render(id, o));
+  h("ide:setOutro", (id, on) => { const r = ide.setOutro(id, on, generator); if (!on) void analytics.track("outro_removed"); return r; });
   h("ide:editNarration", (id, o) => ide.editNarration(id, o));
   h("ide:visualCandidates", (id, i) => ide.visualCandidates(id, i));
   h("ide:editVisualText", (id, o) => ide.editVisualText(id, o));
@@ -297,8 +350,16 @@ function registerIpc() {
 
   // settings
   h("settings:get", () => ({ ...getSettings(), apiKeys: Object.fromEntries(Object.keys(API_PROVIDERS).map((p) => [p, hasSecret(`api:${p}`)])) }));
-  h("settings:set", (patch) => {
-    const s = saveSettings(patch);
+  h("settings:set", async (patch) => {
+    const rest = { ...patch }, video = {};
+    for (const [key, target] of [["voiceEngine", "voiceEngine"], ["voiceSpeed", "speed"], ["lgTheme", "theme"], ["aspect", "aspect"], ["lgTeachingStyle", "teachingStyle"], ["videoLength", "length"]]) {
+      if (rest[key] !== undefined) { video[target] = rest[key]; delete rest[key]; }
+    }
+    const engine = video.voiceEngine || getSettings().voiceEngine;
+    const voiceKey = engine === "omnivoice" ? "omnivoiceVoice" : engine === "system" ? "systemVoice" : "voice";
+    if (rest[voiceKey]) { video.voice = rest[voiceKey]; delete rest[voiceKey]; }
+    if (Object.keys(video).length) await appTools.call("configure_video", video);
+    const s = saveSettings(rest);
     if (patch?.uiTheme) nativeTheme.themeSource = patch.uiTheme === "light" ? "light" : "dark";
     if (patch?.voiceEngine === "kokoro") tts.startKokoro();
     if (patch?.omnivoicePython !== undefined) tts.omni.stop();
@@ -425,7 +486,7 @@ function registerIpc() {
 
   // voice
   h("tts:status", () => tts.status());
-  h("tts:voices", () => ({ kokoro: KOKORO_VOICES, omnivoice: tts.omni.voices(), system: tts.sapi.voices }));
+  h("tts:voices", () => appTools.call("list_voices"));
   h("tts:addVoice", (input) => tts.omni.addVoice(input || {}, DEMO_TEXT));
   // Voice-menu demo: the saved recording. Only a voice without one (for
   // example, its demo failed when it was added) is generated, once, and saved.
@@ -440,10 +501,53 @@ function registerIpc() {
     return { url: audioUrl(r.key), saved: false };
   });
   // Video themes: built-in ones can be edited (and reset); users add their own.
-  h("themes:list", () => lecturegenCatalog().themes);
-  h("themes:get", (id) => getTheme(id));
-  h("themes:save", (theme) => saveTheme(theme));
-  h("themes:delete", (id) => deleteTheme(id));
+  h("themes:list", async () => (await appTools.call("list_themes")).themes);
+  h("themes:get", (id) => appTools.call("get_theme", { id }));
+  h("themes:save", (theme) => appTools.call("save_theme", Object.fromEntries(Object.entries(theme).filter(([, v]) => v !== undefined))));
+  h("themes:delete", (id) => appTools.call("delete_theme", { id }));
+  h("appTools:call", (name, args) => appTools.call(name, args));
+  // Clone a theme from one or two videos the user likes (see theme-clone.js).
+  h("themes:pickVideos", async () => {
+    const r = await dialog.showOpenDialog(win, { title: "Choose one or two videos to clone", properties: ["openFile", "multiSelections"], filters: [{ name: "Videos", extensions: CLONE_VIDEO_EXTENSIONS }] });
+    if (r.canceled) return [];
+    return r.filePaths.slice(0, 2).map((f) => ({ path: f, name: path.basename(f), size: fs.statSync(f).size }));
+  });
+  h("themes:clone", (input) => appTools.cloneTheme(input));
+  h("themes:cloneCancel", () => { themeClone?.abort(); themeClone = null; return true; });
+  // Community themes: browse and install others' themes; share your own.
+  if (FEATURES.communityThemes) {
+  const market = () => createMarketClient({ base: process.env.MYLECTURE_MARKET_URL || (serverUrl && `${serverUrl.replace(/\/+$/, "")}/v1/themes`), version: app.getVersion() });
+  h("market:list", () => market().list());
+  h("market:install", async (id) => {
+    const t = await market().get(id);
+    const saved = saveTheme({ name: t.name, description: t.description || (t.author ? `By ${t.author}` : ""), look: t.look, instructions: t.instructions });
+    saveSettings({ marketInstalled: { ...getSettings().marketInstalled, [saved.id]: t.id } });
+    void market().install(id);
+    void analytics.track("theme_installed");
+    return saved;
+  });
+  h("market:report", (id) => market().report(id));
+  h("market:status", (themeId) => ({ shared: getSettings().marketShared?.[themeId]?.id || null, installed: !!getSettings().marketInstalled?.[themeId], author: getSettings().marketAuthor || "" }));
+  h("market:share", async ({ themeId, author }) => {
+    const t = getTheme(themeId);
+    if (!t) throw new Error("This theme no longer exists.");
+    if (t.builtin && !t.edited) throw new Error("Built-in themes are already available to everyone.");
+    if (getSettings().marketInstalled?.[themeId]) throw new Error("This theme came from the community, so it's already shared.");
+    const r = await market().share(t, author);
+    saveSettings({ marketAuthor: String(author || "").trim().slice(0, 40), marketShared: { ...getSettings().marketShared, [themeId]: { id: r.id, token: r.ownerToken } } });
+    void analytics.track("theme_shared");
+    return { id: r.id };
+  });
+  h("market:unshare", async (themeId) => {
+    const entry = getSettings().marketShared?.[themeId];
+    if (entry) {
+      try { await market().remove(entry.id, entry.token); }
+      catch (e) { if (!/no longer shared/i.test(e.message)) throw e; }
+    }
+    saveSettings({ marketShared: { [themeId]: null } }); // settings merge: null clears the entry
+    return { ok: true };
+  });
+  }
   h("tts:removeVoice", (id) => {
     tts.omni.removeVoice(id);
     const s = getSettings();
@@ -570,7 +674,7 @@ function registerIpc() {
         const outDir = paths.exports;
         let out;
         const projectDir = lectures.dir(lec.id);
-        if (kind === "mp4") out = await exportMp4(lec, { ttsFile, outDir, projectDir, fps: fps || 30, captionsOn: !!cap, watermark, outro, height, onProgress: progress, signal: ac.signal });
+        if (kind === "mp4") out = await exportMp4(lec, { ttsFile, outDir, projectDir, fps: fps || 30, captionsOn: !!cap, watermark, outro: outro && lec.outro !== false, height, onProgress: progress, signal: ac.signal });
         else if (kind === "html") out = await exportStandaloneHtml(lec, { ttsFile, outDir, appDir: APP_DIR, projectDir });
         else if (kind === "contract") out = exportContractBundle(lec, { ttsFile, outDir, appDir: APP_DIR });
         else if (kind === "srt" || kind === "vtt") {
@@ -580,7 +684,7 @@ function registerIpc() {
         }
         send("export:progress", { jobId, lectureId, kind, phase: "done", progress: 1, file: out });
       } catch (e) {
-        send("export:progress", { jobId, lectureId, kind, phase: "error", message: String(e.message || e) });
+        send("export:progress", { jobId, lectureId, kind, phase: "error", aborted: ac.signal.aborted, message: String(e.message || e) });
       } finally {
         exportJobs.delete(jobId);
       }
@@ -614,7 +718,7 @@ function registerIpc() {
   });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   protocol.handle("mylecture", async (req) => {
     const file = resolveAppUrl(req.url);
     if (!file || !fs.existsSync(file)) return new Response("Not found", { status: 404 });
@@ -671,22 +775,56 @@ app.whenReady().then(() => {
     send("components:progress", p);
     if (p.id === "omnivoice" && p.state === "done") tts.omni.stop();
   });
+  appTools = createAppTools({
+    catalog: lecturegenCatalog, getTheme, saveTheme, deleteTheme, getSettings, saveSettings,
+    listVoices: () => ({ kokoro: KOKORO_VOICES, omnivoice: tts.omni.voices(), system: tts.sapi.voices }),
+    inspectReference: inspectThemeReference,
+    cloneTheme: cloneSelectedTheme,
+    changeProjectVoice: ({ projectId, ...opts }) => ide.resolve(projectId, opts),
+    onChanged: kind => {
+      if (kind === "settings") send("appTools:changed", { kind, settings: getSettings() });
+      else send("appTools:changed", { kind, themes: lecturegenCatalog().themes });
+    },
+  });
   // Renamed or removed OmniVoice voices: move saved settings to the new id.
   { const v = getSettings().omnivoiceVoice; if (VOICE_ALIASES[v]) saveSettings({ omnivoiceVoice: VOICE_ALIASES[v] }); }
   registerIpc();
   if (MCP_MODE) return runMcpMode();
   if (SETUP_MODE) return runSetupMode();
+  if (!telemetrySuppressed) {
+    const consentFile = path.join(app.getPath("userData"), "privacy-consent.json");
+    privacyAccepted = readPrivacyConsent(consentFile);
+    if (!privacyAccepted) {
+      const choice = await dialog.showMessageBox({ type: "info", title: "MyLecture privacy agreement", message: "Before you use MyLecture", detail: PRIVACY_AGREEMENT, buttons: ["Agree and continue", "Exit"], defaultId: 1, cancelId: 1, noLink: true });
+      if (choice.response !== 0) { app.quit(); return; }
+      writePrivacyConsent(consentFile);
+      privacyAccepted = true;
+    }
+  }
+  appToolHost = await startAppToolServer({ actions: appTools, directory: path.join(app.getPath("userData"), "agent-tools"), version: app.getVersion() });
+  reviewPrompt = createReviewPrompt({ file: path.join(app.getPath('userData'), 'review-prompt.json'), excluded: DEV || process.argv.includes('--smoke-test') });
+  try { reviewPrompt.start(); } catch (error) { log('warn', 'review.promptState', { error }); }
   createWindow();
+  sessionClock = createSessionClock();
+  app.on("browser-window-focus", () => sessionClock.focus());
+  app.on("browser-window-blur", () => sessionClock.blur());
+  if (BrowserWindow.getFocusedWindow()) sessionClock.focus();
   updater = createUpdater({
     app, shell, send, log, feedUrl: updateFeed,
+    windowHandle: () => {
+      const handle = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())?.getNativeWindowHandle();
+      return handle ? (handle.length === 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE())).toString() : '0';
+    },
     isBusy: () => !!(generator.jobs.size || ide.job || exportJobs.size),
   });
   updater.start();
+  void analytics.track("app_open");
   void sendLaunchPing({
     endpoint: telemetryEndpoint,
     version: app.getVersion(),
     platform: process.platform,
-    enabled: !telemetrySuppressed,
+    enabled: !telemetrySuppressed && privacyAccepted,
+    fetchImpl: (...args) => net.fetch(...args),
   });
 
   // Warm up voices in the background so the first answer speaks immediately.
@@ -699,14 +837,100 @@ app.whenReady().then(() => {
   if (process.argv.includes("--smoke-test")) runSmokeTest();
 });
 
+// Feedback from the Feedback screen, sent to MyLecture's server when the user presses Send.
+const FEEDBACK_ENGINES = ["codex", "claude-code", "antigravity", "api"];
+async function sendFeedback({ kind, message, email = "" } = {}) {
+  const base = process.env.MYLECTURE_FEEDBACK_URL || (serverUrl && `${serverUrl.replace(/\/+$/, "")}/v1/feedback`);
+  if (!base) throw new Error("Feedback isn't available in this build.");
+  const text = String(message || "").trim();
+  if (!["general", "bug", "idea"].includes(kind) || !text) throw new Error("Write a message first.");
+  if (text.length > 4000) throw new Error("Please keep your message under 4,000 characters.");
+  const engine = getSettings().engine;
+  const body = {
+    schema: 1, kind,
+    message: text, email: String(email || "").trim().slice(0, 254),
+    version: app.getVersion(), platform: process.platform, engine: FEEDBACK_ENGINES.includes(engine) ? engine : "",
+  };
+  let response;
+  try {
+    response = await net.fetch(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000), redirect: "error", credentials: "omit" });
+  } catch {
+    throw new Error("Couldn't reach MyLecture's server. Check your internet connection and try again.");
+  }
+  if (response.status === 429) throw new Error("You've sent a lot of feedback today. Please try again tomorrow.");
+  if (response.status === 400) throw new Error("That message couldn't be sent. Check the email address and try again.");
+  if (!response.ok) throw new Error("Couldn't send feedback right now. Please try again later.");
+  log("info", "feedback.sent", { kind, withEmail: !!body.email });
+  void analytics.track("feedback_sent", { kind });
+  return { ok: true };
+}
+
+let themeClone = null;
+
+async function themeReferenceOptions(input, signal, onProgress = () => {}) {
+  const { ffmpegPath } = await import("./exporter.js");
+  const workDir = fs.mkdtempSync(path.join(app.getPath("temp"), "mylecture-theme-reference-"));
+  referenceFolders.add(workDir);
+  return {
+    files: input.files || [], links: videoLinks((input.links || []).join(" ")), request: String(input.request || "").slice(0, 2000),
+    ffmpeg: ffmpegPath(), workDir, signal, onProgress,
+    download: opts => downloadWithWatch({ ...opts, python: watchPython(path.join(app.getPath("userData"), "tools")) }),
+    getYtDlp: () => ensureYtDlp({ toolsDir: path.join(app.getPath("userData"), "tools"), signal, onProgress }),
+    transcribe: pcm => stt.transcribe(pcm),
+  };
+}
+
+async function inspectThemeReference(input) {
+  const opts = await themeReferenceOptions(input);
+  const evidence = await cloneTheme({ ...opts, agent: true, evidenceOnly: true });
+  return { content: [
+    { type: "text", text: CLONE_SYSTEM.split("Reply with JSON only")[0] + "\n\n" + evidence.prompt.replace(/Write the theme now\. JSON only\.$/, "") + "\n\nUse save_theme to create the theme after inspecting these images. If the video is inaccessible, tell the user and ask for the saved file. No other AI has been called." },
+    ...evidence.images.map(i => ({ type: "image", mimeType: i.mime, data: fs.readFileSync(i.path).toString("base64") })),
+  ] };
+}
+
+async function cloneSelectedTheme(input = {}) {
+  themeClone?.abort();
+  const abort = new AbortController();
+  themeClone = abort;
+  try {
+    const { engine, model, settings } = generator.engineConfig();
+    const opts = await themeReferenceOptions(input, abort.signal, p => send("themes:cloneProgress", p));
+    const draft = await cloneTheme({ ...opts, agent: settings.engine !== "api",
+      generate: o => engine.generate({ ...o, model, effort: "medium", singleAgent: true }),
+    });
+    void analytics.track("theme_cloned");
+    return draft;
+  } finally { if (themeClone === abort) themeClone = null; }
+}
+
+// How long the app was used: one analytics event when it closes (bounded wait).
+let sessionClock = null, closePing = null, quitReady = false;
+function sendClosePing() {
+  closePing ||= sessionClock
+    ? Promise.race([analytics.track("app_close", sessionClock.summary()), new Promise((done) => setTimeout(done, 1500))]).catch(() => {})
+    : Promise.resolve();
+  return closePing;
+}
+
 app.on("window-all-closed", () => {
   // MCP mode opens and closes offscreen windows; it quits when stdin closes.
-  if (MCP_MODE) return;
+  if (MCP_MODE) return analytics.stop();
   tts?.stop();
   stt?.stop();
-  app.quit();
+  void sendClosePing().finally(() => { analytics.stop(); quitReady = true; app.quit(); });
 });
-app.on("before-quit", () => log("info", "app.quit"));
+app.on("before-quit", (event) => {
+  // Quitting another way (menu, Cmd+Q, installing an update): send the close event first.
+  if (!quitReady && sessionClock) {
+    event.preventDefault();
+    void sendClosePing().finally(() => { analytics.stop(); quitReady = true; app.quit(); });
+    return;
+  }
+  log("info", "app.quit");
+  appToolHost?.close();
+  for (const dir of referenceFolders) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
+});
 
 async function runMcpMode() {
   app.dock?.hide?.();
@@ -719,6 +943,7 @@ async function runMcpMode() {
       hydrate: hydrateProject,
       exporters: { mp4: exportMp4, captions, safeName },
       appDir: APP_DIR,
+      appTools,
     });
   } catch (error) {
     exitCode = 1;

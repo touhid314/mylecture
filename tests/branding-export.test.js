@@ -36,5 +36,7 @@ test("stage and exporter include default 2-line MyLecture sticker and 3s flat li
   assert.match(exporterJs, /export const OUTRO_DURATION\s*=\s*3\b/);
   assert.ok(fs.existsSync(path.join(root, "app/assets/wordmark.png")));
   assert.match(exporterJs, /watermark\s*=\s*true,\s*outro\s*=\s*true/);
-  assert.match(createJs, /watermark:\s*true,\s*outro:\s*true/);
+  assert.match(createJs, /watermark:\s*true\b/);
+  // The outro is on for every video until the user deletes it from the timeline.
+  assert.match(createJs, /outro: hasOutro\(this\.project\.lecture\)/);
 });

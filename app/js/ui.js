@@ -189,6 +189,24 @@ export function promptBox(title, { label = "", value = "", placeholder = "", mul
 
 export function popMenu(anchor, items) {
   document.querySelectorAll(".menu").forEach((m) => m.remove());
+  let observer;
+  const cleanup = () => {
+    document.removeEventListener("mousedown", away, true);
+    document.removeEventListener("keydown", onKey, true);
+    observer?.disconnect();
+  };
+  const close = (restoreFocus = false) => {
+    cleanup();
+    menu.remove();
+    if (restoreFocus) anchor.focus();
+  };
+  const away = (e) => { if (!menu.contains(e.target)) close(); };
+  const onKey = (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    close(true);
+  };
   const menu = h(
     "div",
     { class: "menu" },
@@ -197,7 +215,7 @@ export function popMenu(anchor, items) {
       if (it.label && !it.run) return h("div", { class: "menu-label" }, it.label);
       return h("button", {
         onclick: () => {
-          menu.remove();
+            close();
           it.run();
         },
       }, it.icon ? icon(it.icon) : null, it.text);
@@ -218,13 +236,11 @@ export function popMenu(anchor, items) {
   let left = Math.min(r.left, window.innerWidth - mr.width - 10);
   menu.style.top = top + "px";
   menu.style.left = Math.max(10, left) + "px";
-  const away = (e) => {
-    if (!menu.contains(e.target)) {
-      menu.remove();
-      document.removeEventListener("mousedown", away, true);
-    }
-  };
-  setTimeout(() => document.addEventListener("mousedown", away, true), 0);
+  // Custom theme/voice menus also remove this element themselves.
+  observer = new MutationObserver(() => { if (!menu.isConnected) cleanup(); });
+  observer.observe(document.body, { childList: true });
+  document.addEventListener("keydown", onKey, true);
+  setTimeout(() => { if (menu.isConnected) document.addEventListener("mousedown", away, true); }, 0);
   return menu;
 }
 

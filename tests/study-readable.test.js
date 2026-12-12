@@ -48,6 +48,6 @@ test("text in diagrams stays readable and LaTeX renders inside visuals", { timeo
     assert.equal(r.eqColor, DARK);
     assert.equal(r.moneyPlain, true);
     // HTML visuals: $...$, \(...\) and text added later render; "$5 and $10" doesn't.
-    assert.deepEqual(r.html, { test: "math", katex: 3, money: "Costs $5 and $10", later: true, hasKatex: "object" });
+    assert.deepEqual(r.html, { test: "math", katex: 5, money: "Costs $5 and $10", later: true, hasKatex: "object", svgMath: 2 });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

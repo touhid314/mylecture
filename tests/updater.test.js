@@ -19,7 +19,7 @@ test("update mode per install type", () => {
   assert.equal(updateMode({ isPackaged: true, platform: "win32", argv: ["--smoke-test"] }), "off");
   assert.equal(updateMode({ isPackaged: true, platform: "win32", argv: ["--dev"] }), "off");
   assert.equal(updateMode({ isPackaged: true, platform: "win32", env: { CI: "true" } }), "off");
-  assert.equal(updateMode({ isPackaged: true, platform: "win32", windowsStore: true }), "off");
+  assert.equal(updateMode({ isPackaged: true, platform: "win32", windowsStore: true }), "store");
   assert.equal(updateMode({ isPackaged: true, platform: "win32", windowsStore: false }), "auto");
   assert.equal(updateMode({ isPackaged: true, platform: "win32" }), "auto");
   assert.equal(updateMode({ isPackaged: true, platform: "win32", env: { PORTABLE_EXECUTABLE_FILE: "C:\\x.exe" } }), "manual");
@@ -28,7 +28,68 @@ test("update mode per install type", () => {
   assert.equal(manualDownloadName({ version: "0.2.0", platform: "win32", arch: "x64" }), "MyLecture-0.2.0-win-x64-portable.exe");
 });
 
-function harness({ platform = "win32", env = {}, feedUrl = "https://u.example/updates", version = "0.1.0", busy = false, manifest = "version: 0.2.0\n", arch = "x64", release, httpStatus = 200, fetchError, autoCheck } = {}) {
+test('Store builds check and download on startup without using the EXE feed, then update and restart', async () => {
+  const actions = [];
+  const identity = { status: 'available', family: 'mylecture.ai.MyLecture_xgg7y00ba1ts4', packageVersion: '0.1.0.0' };
+  const t = harness({ windowsStore: true, feedUrl: '', storeUpdater: {
+    check: async () => { actions.push('check'); return identity; },
+    download: async () => { actions.push('download'); return { status: 'ready' }; },
+    install: async info => { assert.deepEqual(info, identity); actions.push('install'); return { status: 'installed' }; },
+  } });
+  assert.equal((await t.updater.start()).status, 'ready');
+  assert.equal(t.updater.state.mode, 'store');
+  assert.deepEqual(actions, ['check', 'download']);
+  assert.equal(t.fetched.length, 0);
+  assert.equal(t.auto.feed, null);
+  assert.equal((await t.updater.check()).status, 'ready');
+  assert.deepEqual(actions, ['check', 'download'], 'no repeated download while ready');
+  assert.deepEqual(await t.updater.install(), { ok: true });
+  assert.deepEqual(actions, ['check', 'download', 'install']);
+  assert.deepEqual(t.opened, ['quit'], 'never open Store or browser');
+});
+
+test('Store updates respect active work and preserve the app when installation fails', async () => {
+  let installs = 0;
+  const t = harness({ windowsStore: true, busy: true, storeUpdater: {
+    check: async () => ({ status: 'available' }),
+    download: async () => ({ status: 'ready' }),
+    install: async () => { installs++; throw new Error('Windows could not install the update.'); },
+  } });
+  await t.updater.start();
+  assert.deepEqual(await t.updater.install(), { busy: true });
+  assert.equal(installs, 0);
+  const r = await t.updater.install({ force: true });
+  assert.equal(r.ok, false);
+  assert.match(r.message, /could not install/);
+  assert.deepEqual(t.opened, [], 'do not quit on failure');
+  assert.equal(t.updater.state.status, 'available');
+});
+
+test('Store check failures are not reported as up to date, and can be retried', async () => {
+  let checks = 0;
+  const t = harness({ windowsStore: true, storeUpdater: {
+    check: async () => { if (++checks === 1) throw Error('Offline'); return { status: 'latest' }; },
+    download: async () => { throw Error('must not download'); },
+  } });
+  assert.equal((await t.updater.start()).status, 'error');
+  assert.equal(t.updater.state.status, 'idle');
+  assert.equal((await t.updater.check()).status, 'latest');
+  assert.equal(t.fetched.length, 0);
+});
+
+test('Store allows the update action when Windows requires download consent; errors never become ready', async () => {
+  for (const fails of [false, true]) {
+    const t = harness({ windowsStore: true, storeUpdater: {
+      check: async () => ({ status: 'available' }),
+      download: async () => { if (fails) throw Error('Network failed'); return { status: 'available' }; },
+    } });
+    const r = await t.updater.start();
+    assert.equal(r.status, fails ? 'error' : 'available');
+    assert.equal(t.updater.state.status, fails ? 'idle' : 'available');
+  }
+});
+
+function harness({ platform = "win32", env = {}, feedUrl = "https://u.example/updates", version = "0.1.0", busy = false, manifest = "version: 0.2.0\n", arch = "x64", release, httpStatus = 200, fetchError, autoCheck, windowsStore = false, storeUpdater } = {}) {
   const sent = [], opened = [], fetched = [], paths = [];
   release ||= { tag_name: "v0.2.0", draft: false, prerelease: false, assets: [{ name: "MyLecture-0.2.0-mac-arm64.zip" }, { name: "MyLecture-0.2.0-mac-x64.zip" }] };
   const auto = Object.assign(new EventEmitter(), {
@@ -41,10 +102,10 @@ function harness({ platform = "win32", env = {}, feedUrl = "https://u.example/up
     quitAndInstall(...a) { this.installs.push(a); },
   });
   const updater = createUpdater({
-    app: { isPackaged: true, getVersion: () => version },
+    app: { isPackaged: true, getVersion: () => version, quit: () => opened.push('quit') },
     shell: { openExternal: async u => opened.push(u), openPath: async p => (paths.push(p), "") },
     send: (ch, p) => sent.push([ch, p]),
-    isBusy: () => busy, feedUrl, env, argv: [], platform, arch,
+    isBusy: () => busy, feedUrl, env, argv: [], platform, arch, windowsStore, storeUpdater,
     fetchImpl: async url => {
       fetched.push(url);
       if (fetchError) throw fetchError;

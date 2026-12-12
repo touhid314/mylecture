@@ -1,3 +1,4 @@
 {
-  "url": "https://mylecture-server.touhid3-1416.workers.dev"
+  "url": "https://mylecture-server.touhid3-1416.workers.dev",
+  "analyticsUrl": "https://mylecture-analytics.touhid3-1416.workers.dev/events"
 }

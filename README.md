@@ -4,7 +4,7 @@
 
 Learn anything one-on-one with a live AI tutor at a whiteboard, or turn complex ideas into narrated, animated videos. MyLecture gives students, teachers, tutors, and educational creators a Windows and macOS app for learning and explaining anything, from mathematics and science to engineering, economics, and beyond.
 
-**[Download for Windows](https://mylecture-server.touhid3-1416.workers.dev/download/windows)** | **[Install on Mac](#install-on-mac)** | [MyLecture.ai](https://www.mylecture.ai) | [Latest release](https://github.com/touhid314/mylecture/releases/latest)
+**[Get it from Microsoft Store](https://apps.microsoft.com/detail/9MVCN9JXH18H)** | **[Install on Mac](#install-on-mac)** | [MyLecture.ai](https://www.mylecture.ai) | [Latest release](https://github.com/touhid314/mylecture/releases/latest)
 
 ![MyLecture Study: a live tutor explaining a supermesh circuit on a blackboard, pointing at the 2 ohm resistor while it speaks, with the lesson agenda on the left](docs/images/mylecture-study.png)
 
@@ -69,7 +69,7 @@ Make a quick concept explainer, a worked example, a revision video, or a complet
 
 ## Get started
 
-1. **Windows:** [download the installer](https://mylecture-server.touhid3-1416.workers.dev/download/windows) and select the AI engines and voices you want during setup. **Mac:** see [Install on Mac](#install-on-mac).
+1. **Windows:** [install MyLecture from Microsoft Store](https://apps.microsoft.com/detail/9MVCN9JXH18H) and select the AI engines and voices you want during setup. **Mac:** see [Install on Mac](#install-on-mac).
 2. Open MyLecture and connect your AI account or API key.
 3. Open **Study** and ask your tutor anything, or open **Create**, describe a lesson, preview and refine it, then **Render** your video.
 

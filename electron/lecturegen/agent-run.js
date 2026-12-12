@@ -311,7 +311,7 @@ export async function runAgentLecture({ lec, workspaceDir, engine, model, effort
         let beats;
         const playbackFile = writePlaybackSnapshot(workspaceDir, file, html);
         try {
-          beats = await resolveBeats({ lg, browser, workspaceDir, file: playbackFile, sourceFile: file, viewport, tts, voiceEngine });
+          beats = await resolveBeats({ lg, browser, workspaceDir, file: playbackFile, sourceFile: file, viewport, tts, voiceEngine: tts.getSettings?.().voiceEngine || voiceEngine });
         } catch (e) {
           if (e?.aborted || signal.aborted) throw e;
           failed.set(file, { html, validation: `Narration failed: ${e.message || e}`, phase: "narration" });
@@ -492,7 +492,7 @@ export async function runAgentTurn({ lec, workspaceDir, engine, model, effort, t
     const n = Number(file.match(INDEX_RE)[1]);
     say(`Recording narration for scene ${n}`);
     const playbackFile = writePlaybackSnapshot(workspaceDir, file, html);
-    const beats = await resolveBeats({ lg, browser, workspaceDir, file: playbackFile, sourceFile: file, viewport, tts, voiceEngine });
+    const beats = await resolveBeats({ lg, browser, workspaceDir, file: playbackFile, sourceFile: file, viewport, tts, voiceEngine: tts.getSettings?.().voiceEngine || voiceEngine });
     return { id: `sc${n}`, kind: "html", file, playbackFile, title: sceneTitle(html, n), beats, version: (oldScenes.get(file)?.version || 0) + 1 };
   };
 

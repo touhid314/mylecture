@@ -20,10 +20,10 @@ app.setPath("userData", temp);
 protocol.registerSchemesAsPrivileged([{ scheme: "mylecture", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 const finish = (result) => { fs.writeFileSync(report, JSON.stringify(result)); app.exit(result.error ? 1 : 0); };
 app.whenReady().then(async () => {
-  const visual = prepareHtml({ html: `<body style="background:#fff;color:#111"><p id="a">Inline $x^2 + y^2 = z^2$ and \\(\\frac{a}{b}\\)</p><p id="money">Costs $5 and $10</p><div id="later"></div><script>
+  const visual = prepareHtml({ html: `<body style="background:#fff;color:#111"><p id="a">Inline $x^2 + y^2 = z^2$ and \\(\\frac{a}{b}\\)</p><p id="money">Costs $5 and $10</p><svg viewBox="0 0 400 100"><text id="html-svg-equation" x="20" y="40">$x^2$</text><text id="html-svg-point" x="120" y="40">$(3,9)$</text></svg><div id="later"></div><script>
     setTimeout(()=>{document.getElementById('later').textContent='Added later: $\\\\sqrt{d}$';},50);
     // Report once the later text has rendered (up to 8 s), not at a fixed time a slow machine can miss.
-    const t0=Date.now();(function report(){if(!document.querySelector('#later .katex')&&Date.now()-t0<8000)return setTimeout(report,50);parent.postMessage({test:'math',katex:document.querySelectorAll('.katex').length,money:document.getElementById('money').textContent,later:!!document.querySelector('#later .katex'),hasKatex:typeof window.katex},'*');})();
+    const t0=Date.now();(function report(){if(!document.querySelector('#later .katex')&&Date.now()-t0<8000)return setTimeout(report,50);parent.postMessage({test:'math',katex:document.querySelectorAll('.katex').length,money:document.getElementById('money').textContent,later:!!document.querySelector('#later .katex'),hasKatex:typeof window.katex,svgMath:document.querySelectorAll('svg foreignObject .katex').length},'*');})();
   </script></body>` }, { workspace: temp, sessionId: "readable" });
   protocol.handle("mylecture", (req) => {
     const url = new URL(req.url);

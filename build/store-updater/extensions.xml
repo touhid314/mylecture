@@ -1,0 +1,9 @@
+<!-- Launch via Windows' package alias so the helper has this app's Store identity. -->
+<uap3:Extension xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  Category="windows.appExecutionAlias" EntryPoint="Windows.FullTrustApplication"
+  Executable="app\resources\app.asar.unpacked\electron\native\StoreUpdater.exe">
+  <uap3:AppExecutionAlias>
+    <desktop:ExecutionAlias Alias="mylecture-update.exe" />
+  </uap3:AppExecutionAlias>
+</uap3:Extension>

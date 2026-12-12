@@ -1,6 +1,9 @@
 node_modules/
 dist/
 vendor/
+!electron/vendor/
+electron/vendor/*
+!electron/vendor/watch/
 # MathJax for the 3Blue1Brown theme ships with the app
 !electron/lecturegen/resources/vendor/
 out/
@@ -15,3 +18,4 @@ tests/scratch/themes/
 # Local-only test launcher
 MyLecture (fresh install).bat
 dist-codex/
+electron/native/*.exe

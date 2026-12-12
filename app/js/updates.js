@@ -12,7 +12,7 @@ async function install() {
     result = await window.ml.updates.install({ force: true });
   }
   if (result?.opened) toast("The new installer is downloading in your browser. Open it to finish updating.", { timeout: 9000 });
-  else if (!result?.ok) toast("The update isn't ready yet. Try again in a moment.", { kind: "bad" });
+  else if (!result?.ok) toast(result?.message || "The update isn't ready yet. Try again in a moment.", { kind: "bad" });
 }
 
 // macOS: the update is installed by running the install command in Terminal.
@@ -50,17 +50,20 @@ function show(state, { again = false } = {}) {
   prompted = state.version;
   if (state.command) return showCommand(state);
   const auto = state.status === "ready";
+  const store = state.mode === "store";
   modal({
     title: "Update available",
     width: "420px",
     body: h("div", {},
-      h("p", { style: { margin: "0 0 8px" } }, `MyLecture ${state.version} is available. You have ${state.current}.`),
-      h("p", { class: "muted small", style: { margin: 0 } }, auto
-        ? "Update now restarts MyLecture into the new version. If you choose Later, it updates when you close the app."
+      h("p", { style: { margin: "0 0 8px" } }, store ? "A new version of MyLecture is available." : `MyLecture ${state.version} is available. You have ${state.current}.`),
+      h("p", { class: "muted small", style: { margin: 0 } }, store
+        ? (auto ? "The update is downloaded. Restart MyLecture to finish updating." : "MyLecture will download the update and restart. Windows may ask for permission first.")
+        : auto
+        ? "The update is downloaded. Restart MyLecture to finish updating."
         : "Update now downloads the new installer. Open it to finish updating.")),
     actions: [
       { label: "Later" },
-      { label: "Update now", primary: true, run: install },
+      { label: auto || store ? "Update and restart" : "Update now", primary: true, run: install },
     ],
   });
 }
@@ -71,7 +74,7 @@ export async function checkForUpdates() {
   if (!window.ml?.updates?.check) return toast("Updates aren't available in this copy of MyLecture (a development build).", { kind: "bad" });
   const r = await window.ml.updates.check().catch((e) => ({ status: "error", message: String(e?.message || e) }));
   if (r.status === "available" || r.status === "ready") return show({ ...(await window.ml.updates.state()), ...r }, { again: true });
-  if (r.status === "downloading") return toast(`MyLecture ${r.version} is downloading. You'll be asked to restart when it's ready.`, { timeout: 7000 });
+  if (r.status === "downloading") return toast(`The MyLecture update is downloading. You'll be asked to restart when it's ready.`, { timeout: 7000 });
   if (r.status === "latest") return toast(`You have the latest version (${r.current}).`);
   if (r.status === "busy") return toast("Already checking for updates…");
   if (r.status === "off") return toast("Updates aren't available in this copy of MyLecture (a development build).", { kind: "bad" });

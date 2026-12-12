@@ -15,7 +15,7 @@ const TL = globalThis.MLTimeline;
 const require = createRequire(import.meta.url);
 const SR = 24000;
 const SIZES = { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080] };
-export const OUTRO_DURATION = 3;
+export const OUTRO_DURATION = 3; // keep equal to OUTRO_SECONDS in app/shared/branding.js
 
 export function ffmpegPath() {
   let p = require("ffmpeg-static");

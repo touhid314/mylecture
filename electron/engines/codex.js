@@ -100,7 +100,7 @@ export const codex = {
     return this.generate(opts);
   },
 
-  generate({ system, user, model, effort = "low", signal, onDelta, onStatus, onActivity, onModel, workspace, inbox, images = [] }) {
+  generate({ system, user, model, effort = "low", signal, onDelta, onStatus, onActivity, onModel, workspace, inbox, images = [], singleAgent = false }) {
     const exe = this.exe();
     const cwd = workspace || scratchDir("codex");
     if (!exe) return Promise.reject(new Error("GPT isn't connected. Connect it from the welcome screen or Settings."));
@@ -109,6 +109,7 @@ export const codex = {
       const isShim = /\.(cmd|bat)$/i.test(exe);
       // Agent runs: full access (no sandbox), live web search and the browser.
       const serverArgs = ["app-server", ...(workspace ? agentConfigArgs(workspace) : [])];
+      if (singleAgent) serverArgs.push("-c", "features.multi_agent=false");
       const child = isShim
         ? spawn(`"${exe}" ${serverArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")}`, { shell: true, windowsHide: true, cwd })
         : spawn(exe, serverArgs, { windowsHide: true, cwd });

@@ -123,7 +123,9 @@ test("Settings displays Kokoro for legacy system selections and retains honest l
     node.children?.forEach(walk);
   };
   walk(card);
-  assert.equal(nodes.find(node => node.tag === "button" && node.children.includes("Kokoro")).class, "on");
+  const kokoro = nodes.find(node => node.tag === "button" && node.children.some(child => child?.children?.includes("Kokoro")));
+  assert.equal(kokoro.class, "on");
+  assert.equal(kokoro["aria-pressed"], "true");
   assert(!JSON.stringify(card).includes("Windows"));
   assert(!JSON.stringify(card).includes("Legacy voice"));
   assert(nodes.some(node => node.children.includes("Neural voice")));
