@@ -65,12 +65,16 @@ test("reference inspection supplies evidence to the caller without launching an 
   assert.equal(f.inspected(), 1);
 });
 
-test("the private MCP bridge reaches the running app's operations over a real socket", async () => {
+test("the private MCP bridge reaches the app from a long profile path", { timeout: 10000 }, async t => {
   const f = fixture();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ml-app-tools-"));
-  const host = await startAppToolServer({ actions: f.actions, directory: dir, version: "test" });
-  const { endpoint } = JSON.parse(fs.readFileSync(path.join(dir, "app-tools.json")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const directory = path.join(dir, "a".repeat(90));
+  const host = await startAppToolServer({ actions: f.actions, directory, version: "test" });
+  t.after(() => host.close());
+  const { endpoint } = JSON.parse(fs.readFileSync(path.join(directory, "app-tools.json")));
   const socket = net.createConnection(endpoint);
+  t.after(() => socket.destroy());
   try {
     await new Promise((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
     const response = new Promise(resolve => { let text = ""; socket.on("data", d => { text += d; if (text.includes("\n")) resolve(JSON.parse(text.split("\n")[0])); }); });
@@ -79,5 +83,5 @@ test("the private MCP bridge reaches the running app's operations over a real so
     assert.equal(result.result.isError, undefined);
     assert.equal(f.settings().omnivoiceVoice, "maruf");
     assert.equal(f.settings().voiceSpeed, 0.9);
-  } finally { socket.destroy(); host.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { socket.destroy(); }
 });
