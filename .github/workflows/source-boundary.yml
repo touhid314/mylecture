@@ -1,0 +1,19 @@
+name: Public source boundary
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject private service source
+        shell: bash
+        run: |
+          if [ -n "$(git ls-files services tests/mylecture-server.test.js)" ]; then
+            echo 'Private backend source must not be tracked in the public desktop repository.'
+            exit 1
+          fi
